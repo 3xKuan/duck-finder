@@ -4,11 +4,13 @@ import math
 from dataclasses import dataclass
 from typing import Callable
 
-from .navigate import Navigator, Settings
-from .simulator import DECISION_SECONDS, Simulator
+from .memory import Place
+from .navigate import Navigator, Settings, plan_path
+from .simulator import DECISION_SECONDS, ROOM_SIZE, Simulator
 
 FALLEN_BELOW = 0.5  # tilted more than 60 degrees counts as a fall
 SETTLE_SECONDS = 2.0  # keep going after stopping, to check that it stays up
+WALL_MARGIN = 0.15  # meters to keep between the route and the walls
 
 
 @dataclass
@@ -22,13 +24,19 @@ class Trip:
 
 def go_to(
     sim: Simulator,
-    x: float,
-    y: float,
+    target: Place,
+    others: list[Place],
     settings: Settings | None = None,
     timeout: float = 90.0,
     on_step: Callable[[Simulator], None] | None = None,
 ) -> Trip:
-    navigator = Navigator(x, y, settings)
+    """Walk up to the target, going around the other remembered items."""
+    settings = settings or Settings()
+    route = plan_path(
+        sim.pose[:2], (target.x, target.y), [(p.x, p.y) for p in others],
+        ROOM_SIZE / 2 - WALL_MARGIN, settings.clearance,
+    )
+    navigator = Navigator(route, settings)
     fell = False
     start = sim.time
     stopped_at = None
@@ -45,7 +53,7 @@ def go_to(
     return Trip(
         arrived=navigator.arrived,
         fell=fell,
-        distance=math.hypot(x - px, y - py),
+        distance=math.dist((target.x, target.y), (px, py)),
         seconds=(stopped_at or sim.time) - start,
         touched=sorted(sim.touched),
     )

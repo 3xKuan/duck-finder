@@ -47,7 +47,7 @@ def random_trip(seed: int, number: int) -> dict:
 def run_trip(trip: dict) -> dict:
     places, target = trip["places"], trip["places"][trip["target"]]
     x, y, heading = trip["start"]
-    result = go_to(Simulator(places, x, y, heading), target.x, target.y)
+    result = go_to(Simulator(places, x, y, heading), target, [p for p in places if p is not target])
     touched = [
         "wall" if t.startswith("wall") else places[int(t.split("_")[1])].item for t in result.touched
     ]

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from duck_finder.memory import Memory
-from duck_finder.navigate import Navigator, angle_difference
+from duck_finder.navigate import Navigator, angle_difference, distance_to_segment, plan_path
 from duck_finder.understand import find_item
 
 ROOM = Path(__file__).parent.parent / "data/room.json"
@@ -39,7 +39,7 @@ def test_angle_wraps_around():
 @pytest.mark.parametrize("heading", [0, 1.5, 3.1, -3.1, -1.5])
 def test_navigator_reaches_target_with_ideal_walker(heading):
     x = y = 0.0
-    navigator = Navigator(1.0, -0.8)
+    navigator = Navigator([(1.0, -0.8)])
     for _ in range(5000):
         forward, turn = navigator.command(x, y, heading)
         if navigator.arrived:
@@ -49,3 +49,14 @@ def test_navigator_reaches_target_with_ideal_walker(heading):
         heading += turn * 0.02
     assert navigator.arrived
     assert math.hypot(1.0 - x, -0.8 - y) < 0.3
+
+
+def test_path_goes_straight_when_clear():
+    assert plan_path((0, 0), (1, 0), [(0.5, 0.8)], 1.35, 0.2) == [(1, 0)]
+
+
+def test_path_avoids_item_in_the_way():
+    start, target, item = (0, 0), (1, 0), (0.5, 0.0)
+    path = [start, *plan_path(start, target, [item], 1.35, 0.2)]
+    assert path[-1] == target and len(path) > 2
+    assert all(distance_to_segment(item, a, b) >= 0.2 for a, b in zip(path, path[1:]))

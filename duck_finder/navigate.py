@@ -1,9 +1,10 @@
-"""Navigate: decide when to turn, walk or stop, from where the duck is and where the target is.
+"""Navigate: plan a route that avoids other items, then decide when to turn, walk or stop.
 
 Nothing here moves the legs. It only outputs a forward speed and a turning speed,
 and the walking policy carries them out.
 """
 
+import heapq
 import math
 from dataclasses import dataclass
 
@@ -17,6 +18,8 @@ class Settings:
     start_turn_deg: float = 35.0  # further off course than this: stop and turn
     stop_turn_deg: float = 10.0  # walk again once within this angle
     stop_distance: float = 0.22  # meters from the target at which to stop
+    waypoint_distance: float = 0.10  # meters from a waypoint at which to move on to the next
+    clearance: float = 0.20  # meters to keep between the route and other items
 
 
 def angle_difference(target: float, current: float) -> float:
@@ -24,9 +27,61 @@ def angle_difference(target: float, current: float) -> float:
     return (target - current + math.pi) % (2 * math.pi) - math.pi
 
 
+Point = tuple[float, float]
+
+
+def distance_to_segment(p: Point, a: Point, b: Point) -> float:
+    """Shortest distance from point p to the segment ab."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length2 = dx * dx + dy * dy
+    t = 0.0 if length2 == 0 else ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2
+    t = max(0.0, min(1.0, t))
+    return math.dist(p, (a[0] + t * dx, a[1] + t * dy))
+
+
+def plan_path(start: Point, target: Point, obstacles: list[Point], limit: float, clearance: float) -> list[Point]:
+    """Return the points of the shortest clear route, ending at the target.
+
+    Places 8 candidate points around each item and joins them with Dijkstra's algorithm.
+    limit is the distance from the room's center to the edge of the walkable area.
+    If there is no clear route, the duck heads straight for the target.
+    """
+    ring = clearance * 1.3
+    points = [start, target]
+    for ox, oy in obstacles:
+        for k in range(8):
+            p = (ox + ring * math.cos(k * math.pi / 4), oy + ring * math.sin(k * math.pi / 4))
+            if max(abs(p[0]), abs(p[1])) <= limit and all(math.dist(p, o) >= clearance for o in obstacles):
+                points.append(p)
+
+    best = {0: 0.0}
+    previous: dict[int, int] = {}
+    queue = [(0.0, 0)]
+    done = set()
+    while queue:
+        cost, i = heapq.heappop(queue)
+        if i in done:
+            continue
+        if i == 1:
+            route = [1]
+            while previous[route[-1]] != 0:
+                route.append(previous[route[-1]])
+            return [points[j] for j in reversed(route)]
+        done.add(i)
+        for j, p in enumerate(points):
+            new_cost = cost + math.dist(points[i], p)
+            if j in done or new_cost >= best.get(j, math.inf):
+                continue
+            if all(distance_to_segment(o, points[i], p) >= clearance for o in obstacles):
+                best[j], previous[j] = new_cost, i
+                heapq.heappush(queue, (new_cost, j))
+    return [target]
+
+
 class Navigator:
-    def __init__(self, target_x: float, target_y: float, settings: Settings | None = None):
-        self.target = (target_x, target_y)
+    def __init__(self, path: list[Point], settings: Settings | None = None):
+        self.path = list(path)
+        self.target = self.path[-1]
         self.settings = settings or Settings()
         self.arrived = False
         self._turning = True
@@ -34,10 +89,12 @@ class Navigator:
     def command(self, x: float, y: float, heading: float) -> tuple[float, float]:
         """Take the current pose and return (forward speed, turning speed)."""
         s = self.settings
-        dx, dy = self.target[0] - x, self.target[1] - y
-        if self.arrived or math.hypot(dx, dy) <= s.stop_distance:
+        if self.arrived or math.dist((x, y), self.target) <= s.stop_distance:
             self.arrived = True
             return 0.0, 0.0
+        while len(self.path) > 1 and math.dist((x, y), self.path[0]) <= s.waypoint_distance:
+            self.path.pop(0)
+        dx, dy = self.path[0][0] - x, self.path[0][1] - y
 
         error = angle_difference(math.atan2(dy, dx), heading)
         limit = s.stop_turn_deg if self._turning else s.start_turn_deg
