@@ -1,0 +1,20 @@
+{
+  "seed": 2026,
+  "questions": 94,
+  "questions_correct": 94,
+  "wrong_questions": [],
+  "trips": 100,
+  "trips_successful": 100,
+  "falls": 0,
+  "median_seconds": 15.96,
+  "slowest_seconds": 41.72,
+  "median_final_distance_m": 0.224,
+  "trips_touching_target": 0,
+  "trips_touching_other_items": 0,
+  "trips_touching_walls": 0,
+  "passed": {
+    "questions": true,
+    "trips": true,
+    "falls": true
+  }
+}
