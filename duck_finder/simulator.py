@@ -1,0 +1,161 @@
+"""The simulated room and the simulated duck.
+
+The motor settings and the observation layout are adapted from Pollen Robotics'
+microduck_rl/scripts/infer_policy.py (Apache 2.0).
+The walking policy runs 50 times a second: it reads 61 numbers and outputs
+target angles for 14 joints.
+"""
+
+import math
+from pathlib import Path
+
+import mujoco
+import numpy as np
+import onnxruntime as ort
+from bam.model import load_model
+from bam.mujoco import MujocoController
+
+from .memory import Place
+
+ASSETS = Path(__file__).parent.parent / "assets"
+SCENE = ASSETS / "microduck_rl/src/mjlab_microduck/robot/microduck/scene.xml"
+WALK_POLICY = ASSETS / "policies/velstand.onnx"
+
+ROOM_SIZE = 3.0  # meters
+PHYSICS_STEP = 0.005
+STEPS_PER_DECISION = 4
+DECISION_SECONDS = PHYSICS_STEP * STEPS_PER_DECISION
+
+COLORS = {
+    "scissors": (0.90, 0.25, 0.25, 1),
+    "keys": (0.95, 0.75, 0.15, 1),
+    "remote": (0.25, 0.25, 0.30, 1),
+    "glasses": (0.25, 0.55, 0.95, 1),
+    "wallet": (0.55, 0.35, 0.20, 1),
+}
+ITEM_HALF_SIZE = (0.03, 0.03, 0.02)
+
+
+def _build(places: list[Place]):
+    motor = load_model(motor_name="xl330", model="m6")
+    motor.actuator.kp = 200.0
+    motor.actuator.vin = 7.4
+    motor.actuator.max_current = None
+    max_torque = motor.actuator.vin * motor.kt.value / motor.R.value
+
+    spec = mujoco.MjSpec.from_file(str(SCENE))
+    motor_names = []
+    for act in spec.actuators:
+        joint_name = act.target.name if hasattr(act.target, "name") else str(act.target)
+        act.set_to_motor()
+        act.forcelimited = True
+        act.forcerange = (-max_torque, max_torque)
+        act.ctrllimited = False
+        act.gear = [1.0, 0, 0, 0, 0, 0]
+        motor_names.append(act.name)
+        for joint in spec.joints:
+            if joint.name == joint_name:
+                joint.damping = np.zeros((3, 1))
+                joint.frictionloss = 0.0
+                joint.solref_friction = (-5.0e4, -2.0e2)
+                joint.solimp_friction = (0.99, 0.9999, 0.001, 0.5, 2.0)
+
+    half = ROOM_SIZE / 2
+    for i, (x, y, sx, sy) in enumerate(
+        [(half, 0, 0.02, half), (-half, 0, 0.02, half), (0, half, half, 0.02), (0, -half, half, 0.02)]
+    ):
+        spec.worldbody.add_geom(
+            name=f"wall_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=(x, y, 0.1), size=(sx, sy, 0.1),
+            rgba=(0.85, 0.83, 0.78, 1),
+        )
+    for i, place in enumerate(places):
+        spec.worldbody.add_geom(
+            name=f"item_{i}", type=mujoco.mjtGeom.mjGEOM_BOX,
+            pos=(place.x, place.y, ITEM_HALF_SIZE[2]), size=ITEM_HALF_SIZE,
+            rgba=COLORS.get(place.item, (0.6, 0.6, 0.6, 1)),
+        )
+    spec.visual.global_.offwidth = 1280
+    spec.visual.global_.offheight = 720
+
+    model = spec.compile()
+    model.opt.timestep = PHYSICS_STEP
+    data = mujoco.MjData(model)
+    motors = MujocoController(motor, motor_names, model, data, vin_drop_gain=0.1, vin_min=6.0)
+    return model, data, motors
+
+
+class Simulator:
+    def __init__(self, places: list[Place], x: float = 0.0, y: float = 0.0, heading: float = 0.0):
+        self.model, self.data, self._motors = _build(places)
+        self._policy = ort.InferenceSession(str(WALK_POLICY), _one_thread())
+        self._input = self._policy.get_inputs()[0].name
+        meta = self._policy.get_modelmeta().custom_metadata_map
+        self._rest_pose = np.array([float(v) for v in meta["default_joint_pos"].split(",")][:14], np.float32)
+        self._action_scale = float(meta.get("action_scale", "1.0").split(",")[0])
+
+        joints = [self.model.actuator_trnid[i, 0] for i in range(14)]
+        self._qpos = [int(self.model.jnt_qposadr[j]) for j in joints]
+        self._qvel = [int(self.model.jnt_dofadr[j]) for j in joints]
+        self._gyro = int(self.model.sensor("imu_ang_vel").adr[0])
+        self._trunk = self.model.body("trunk_base").id
+        self._duck_geoms = {
+            g for g in range(self.model.ngeom) if self.model.body_rootid[self.model.geom_bodyid[g]] != 0
+        }
+        self._last_action = np.zeros(14, np.float32)
+        self.touched: set[str] = set()
+
+        mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key("STAND").id)
+        self.data.qpos[0:2] = (x, y)
+        self.data.qpos[3:7] = (math.cos(heading / 2), 0, 0, math.sin(heading / 2))
+        self._motors.reset(self.data.qpos)
+        self._motors.q_target[:] = self._rest_pose
+        mujoco.mj_forward(self.model, self.data)
+
+    @property
+    def time(self) -> float:
+        return float(self.data.time)
+
+    @property
+    def pose(self) -> tuple[float, float, float]:
+        """The duck's true x, y and heading (radians)."""
+        r = self.data.xmat[self._trunk].reshape(3, 3)
+        return float(self.data.qpos[0]), float(self.data.qpos[1]), math.atan2(r[1, 0], r[0, 0])
+
+    @property
+    def uprightness(self) -> float:
+        """1 is upright, 0 is lying on its side."""
+        return float(self.data.xmat[self._trunk].reshape(3, 3)[2, 2])
+
+    def step(self, forward: float, turn: float) -> None:
+        """Run the duck for 0.02 seconds with this command."""
+        r = self.data.xmat[self._trunk].reshape(3, 3)
+        command = np.zeros(13)
+        command[0], command[2] = forward, turn
+        observation = np.concatenate([
+            self.data.sensordata[self._gyro:self._gyro + 3],
+            -r[2],  # direction of gravity in the duck's own frame
+            self.data.qpos[self._qpos] - self._rest_pose,
+            self.data.qvel[self._qvel],
+            self._last_action,
+            command,
+        ]).astype(np.float32)[None]
+        self._last_action = self._policy.run(None, {self._input: observation})[0][0].astype(np.float32)
+        self._motors.q_target[:] = self._rest_pose + self._last_action * self._action_scale
+        for _ in range(STEPS_PER_DECISION):
+            self._motors.update()
+            mujoco.mj_step(self.model, self.data)
+            self._record_touches()
+
+    def _record_touches(self) -> None:
+        for a, b in self.data.contact.geom:
+            for duck, other in ((a, b), (b, a)):
+                if duck in self._duck_geoms and other not in self._duck_geoms:
+                    name = self.model.geom(other).name
+                    if name != "floor":
+                        self.touched.add(name)
+
+
+def _one_thread() -> ort.SessionOptions:
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    return options

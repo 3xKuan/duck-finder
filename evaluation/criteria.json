@@ -1,0 +1,7 @@
+{
+  "questions_correct_at_least": 0.95,
+  "trips": 100,
+  "within_meters": 0.30,
+  "trips_successful_at_least": 80,
+  "falls_fewer_than": 5
+}

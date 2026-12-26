@@ -1,0 +1,10 @@
+# Python 3.12
+mujoco==4.2.0
+numpy==2.5.5
+onnxruntime==1.32.0
+pillow
+imageio
+imageio-ffmpeg
+pytest
+# The motor model the walking policy was trained with, pinned to the version microduck_rl uses
+better-actuator-models @ git+https://github.com/Rhoban/bam.git@62bd8ce12154340be97e06f7f41a0ca8f116d967

@@ -1,0 +1,7 @@
+[
+  {"item": "scissors", "where": "by the bookshelf", "x": 1.1, "y": 0.9},
+  {"item": "keys", "where": "in the entryway", "x": -1.1, "y": 1.0},
+  {"item": "remote", "where": "in front of the sofa", "x": 1.0, "y": -0.9},
+  {"item": "glasses", "where": "by the bed", "x": -1.0, "y": -1.0},
+  {"item": "wallet", "where": "left of the door", "x": 0.0, "y": 1.2}
+]

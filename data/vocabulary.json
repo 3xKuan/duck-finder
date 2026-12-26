@@ -1,0 +1,15 @@
+{
+  "aliases": {
+    "scissors": ["scissors", "shears", "剪刀", "剪子"],
+    "keys": ["keys", "key", "鑰匙", "钥匙", "鎖匙"],
+    "remote": ["remote", "remote control", "clicker", "遙控器", "遥控器", "遙控", "遥控"],
+    "glasses": ["glasses", "eyeglasses", "spectacles", "眼鏡", "眼镜"],
+    "wallet": ["wallet", "billfold", "錢包", "钱包", "皮夾", "皮夹"]
+  },
+  "lookalikes": [
+    "key ring", "key holder", "glasses case", "glasses cloth", "wine glasses",
+    "remote control car", "remote work",
+    "眼鏡布", "眼鏡盒", "太陽眼鏡", "隱形眼鏡", "鑰匙圈", "鑰匙孔",
+    "剪刀石頭布", "遙控車", "遙控飛機"
+  ]
+}

@@ -1,0 +1,51 @@
+"""Tests that run without downloading any models."""
+
+import math
+from pathlib import Path
+
+import pytest
+
+from duck_finder.memory import Memory
+from duck_finder.navigate import Navigator, angle_difference
+from duck_finder.understand import find_item
+
+ROOM = Path(__file__).parent.parent / "data/room.json"
+
+
+@pytest.mark.parametrize("sentence, item", [
+    ("Where are the scissors?", "scissors"),
+    ("where are my KEYS", "keys"),
+    ("Do monkeys like bananas", None),
+    ("Where are my sunglasses", None),
+    ("Where is my umbrella", None),
+    ("Where are my keys and my wallet", None),
+    ("\u526a\u5200\u5728\u54ea", "scissors"),  # Chinese: where are the scissors
+    ("\u773c\u93e1\u5e03\u5728\u54ea", None),  # Chinese: where is the glasses cloth
+])
+def test_find_item(sentence, item):
+    assert find_item(sentence) == item
+
+
+def test_memory():
+    memory = Memory.load(ROOM)
+    assert memory.recall("scissors").where == "by the bookshelf"
+    assert memory.recall("umbrella") is None
+
+
+def test_angle_wraps_around():
+    assert angle_difference(math.radians(179), math.radians(-179)) == pytest.approx(math.radians(-2))
+
+
+@pytest.mark.parametrize("heading", [0, 1.5, 3.1, -3.1, -1.5])
+def test_navigator_reaches_target_with_ideal_walker(heading):
+    x = y = 0.0
+    navigator = Navigator(1.0, -0.8)
+    for _ in range(5000):
+        forward, turn = navigator.command(x, y, heading)
+        if navigator.arrived:
+            break
+        x += forward * math.cos(heading) * 0.02
+        y += forward * math.sin(heading) * 0.02
+        heading += turn * 0.02
+    assert navigator.arrived
+    assert math.hypot(1.0 - x, -0.8 - y) < 0.3
