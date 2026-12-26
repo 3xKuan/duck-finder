@@ -66,7 +66,7 @@ def _build(places: list[Place]):
     ):
         spec.worldbody.add_geom(
             name=f"wall_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=(x, y, 0.1), size=(sx, sy, 0.1),
-            rgba=(0.85, 0.83, 0.78, 1),
+            rgba=(0.62, 0.60, 0.56, 1),
         )
     for i, place in enumerate(places):
         spec.worldbody.add_geom(
@@ -74,6 +74,9 @@ def _build(places: list[Place]):
             pos=(place.x, place.y, ITEM_HALF_SIZE[2]), size=ITEM_HALF_SIZE,
             rgba=COLORS.get(place.item, (0.6, 0.6, 0.6, 1)),
         )
+    floor = spec.texture("groundplane")
+    floor.rgb1, floor.rgb2, floor.markrgb = (0.50, 0.44, 0.36), (0.46, 0.40, 0.33), (0.40, 0.35, 0.28)
+    spec.material("groundplane").reflectance = 0
     spec.visual.global_.offwidth = 1280
     spec.visual.global_.offheight = 720
 
