@@ -4,3 +4,5 @@ __pycache__/
 assets/
 .pytest_cache/
 output/
+data/my_room.json
+data/my_room.tmp

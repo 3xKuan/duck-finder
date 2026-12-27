@@ -85,13 +85,13 @@ class Surroundings:
             distance = np.hypot(column[:, 0], column[:, 1])
             height = column[:, 2]
             is_tall = height >= TALLEST_ITEM
-            tall += [_to_room(pose, p[:2]) for p in column[is_tall]]
+            tall += [to_room(pose, p[:2]) for p in column[is_tall]]
             is_small = (height > ON_FLOOR) & ~is_tall & (distance < FAR)
             for (forward, left, _), here in zip(column[is_small], distance[is_small]):
                 if np.any(np.abs(distance[is_tall] - here) < 0.15):
                     continue  # the lower part of something tall
                 stretch = (here + ITEM_RADIUS) / here
-                spot = _to_room(pose, (forward * stretch, left * stretch))
+                spot = to_room(pose, (forward * stretch, left * stretch))
                 if self._beside_something_tall(spot):
                     continue
                 thing = self._sighted(time, *spot)
@@ -168,7 +168,8 @@ class Surroundings:
 
     def owner(self, thing: Thing) -> Place | None:
         """The remembered item that this thing is, going by where it is."""
-        nearest = min(self._memory.all(), key=lambda p: math.dist((p.x, p.y), (thing.x, thing.y)), default=None)
+        exact = [p for p in self._memory.all() if p.exact]
+        nearest = min(exact, key=lambda p: math.dist((p.x, p.y), (thing.x, thing.y)), default=None)
         if nearest and math.dist((nearest.x, nearest.y), (thing.x, thing.y)) < SAME_ITEM:
             return nearest
         return None
@@ -187,7 +188,7 @@ def _boxes(cells: set[tuple[int, int]]) -> list[Box]:
     return boxes
 
 
-def _to_room(pose: Pose, seen: tuple[float, float]) -> tuple[float, float]:
+def to_room(pose: Pose, seen: tuple[float, float]) -> tuple[float, float]:
     x, y, heading = pose
     c, s = math.cos(heading), math.sin(heading)
     return x + seen[0] * c - seen[1] * s, y + seen[0] * s + seen[1] * c

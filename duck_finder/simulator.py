@@ -17,7 +17,7 @@ import onnxruntime as ort
 from bam.model import load_model
 from bam.mujoco import MujocoController
 
-from .memory import Memory
+from .memory import Memory, Place
 
 ASSETS = Path(__file__).parent.parent / "assets"
 SCENE = ASSETS / "microduck_rl/src/mjlab_microduck/robot/microduck/scene.xml"
@@ -35,6 +35,16 @@ COLORS = {
     "glasses": (0.25, 0.55, 0.95, 1),
     "wallet": (0.55, 0.35, 0.20, 1),
 }
+SPARE_COLORS = {  # for items that are added while the simulator runs
+    "purple": (0.60, 0.30, 0.80, 1),
+    "green": (0.25, 0.70, 0.35, 1),
+    "orange": (0.95, 0.50, 0.15, 1),
+    "pink": (0.95, 0.55, 0.75, 1),
+    "white": (0.95, 0.95, 0.95, 1),
+    "cyan": (0.25, 0.80, 0.80, 1),
+}
+SPARE_ITEMS = 20
+OUT_OF_SIGHT = (0, 0, -1)  # under the floor
 FURNITURE_COLORS = {
     "sofa": (0.35, 0.50, 0.58, 1),
     "bed": (0.72, 0.62, 0.70, 1),
@@ -47,6 +57,14 @@ SENSOR_RANGE = 1.0  # meters; a real one is unreliable beyond this
 SENSOR_NOISE = 0.025  # typical error, as a share of the distance
 ROOM_GROUP = np.array([1, 0, 0, 0, 0, 0], np.uint8)  # the sensor ignores the duck itself, in groups 2 and 3
 ITEM_HALF_SIZE = (0.03, 0.03, 0.02)
+
+
+def position(room: Memory, place: Place) -> tuple[float, float, float]:
+    """Where to draw an item. What is in or under furniture isn't drawn."""
+    if place.in_sight:
+        return place.x, place.y, 0.0
+    tops = [f.height for f in room.furniture if f.name == place.furniture and place.relation == "on"]
+    return (place.x, place.y, tops[0]) if tops else OUT_OF_SIGHT
 
 
 def _build(room: Memory):
@@ -82,11 +100,15 @@ def _build(room: Memory):
             rgba=(0.62, 0.60, 0.56, 1),
         )
     # Items and furniture stand on "mocap" bodies, which stay put but can be moved by the program
-    for i, place in enumerate(room.all()):
-        body = spec.worldbody.add_body(name=f"item_{i}", mocap=True, pos=(place.x, place.y, 0))
+    places = room.all()
+    for i in range(len(places) + SPARE_ITEMS):
+        item = places[i].item if i < len(places) else ""
+        color = COLORS.get(item) or tuple(SPARE_COLORS.values())[i % len(SPARE_COLORS)]
+        pos = position(room, places[i]) if i < len(places) else OUT_OF_SIGHT
+        body = spec.worldbody.add_body(name=f"item_{i}", mocap=True, pos=pos)
         body.add_geom(
             name=f"item_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=(0, 0, ITEM_HALF_SIZE[2]),
-            size=ITEM_HALF_SIZE, rgba=COLORS.get(place.item, (0.6, 0.6, 0.6, 1)),
+            size=ITEM_HALF_SIZE, rgba=color,
         )
     for i, piece in enumerate(room.furniture):
         body = spec.worldbody.add_body(name=f"furniture_{i}", mocap=True, pos=(piece.x, piece.y, 0))
@@ -134,6 +156,7 @@ class Simulator:
         self._noise = np.random.default_rng(0)
         self._last_action = np.zeros(14, np.float32)
         self.touched: set[str] = set()
+        self.item_limit = len(room.all()) + SPARE_ITEMS
 
         mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key("STAND").id)
         self.data.qpos[0:2] = (x, y)
@@ -142,10 +165,15 @@ class Simulator:
         self._motors.q_target[:] = self._rest_pose
         mujoco.mj_forward(self.model, self.data)
 
-    def move(self, thing: str, x: float, y: float) -> None:
+    def move(self, thing: str, x: float, y: float, z: float = 0.0) -> None:
         """Move "item_0", "furniture_2" and so on. The duck isn't told."""
         body = self.model.body(thing).id
-        self.data.mocap_pos[self.model.body_mocapid[body]][:2] = (x, y)
+        self.data.mocap_pos[self.model.body_mocapid[body]] = (x, y, z)
+
+    def color(self, number: int) -> str | None:
+        """The color of an item, if it is one of the spare blocks."""
+        rgba = self.model.geom(f"item_{number}").rgba
+        return next((name for name, c in SPARE_COLORS.items() if np.allclose(c, rgba)), None)
 
     @property
     def time(self) -> float:

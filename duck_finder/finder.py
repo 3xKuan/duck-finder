@@ -14,6 +14,8 @@ from .simulator import DECISION_SECONDS, ROOM_SIZE, Simulator
 FALLEN_BELOW = 0.5  # tilted more than 60 degrees counts as a fall
 SETTLE_SECONDS = 2.0  # keep going after stopping, to check that it stays up
 STEPS_PER_SCAN = 4  # look with the distance sensor 12.5 times a second (a real one manages 15)
+NEARBY = 0.8  # meters; how far from the spot beside the furniture an item may be
+AT_FURNITURE = 0.12  # meters from that spot, when the item itself is out of sight
 LOOK_FROM = 0.35  # meters; the sensor can't see the floor any closer than this
 WALL_MARGIN = 0.15  # meters to keep between the route and the walls
 
@@ -54,6 +56,8 @@ class Walk:
         self.searching = False
         self.arrived = False
         self.gave_up = False
+        self.asked = False
+        self.saw_it_gone = False  # looked at the exact place, and the item wasn't there
         self.asking: tuple[float, float] | None = None
         self.goal = (target.x, target.y)
         self._stop_distance = self._settings.stop_distance
@@ -94,22 +98,28 @@ class Walk:
     def _look(self) -> None:
         view = self._around.look(self._sim.scan(), self._localizer.pose, self._sim.time)
         self._search.looked(view)
-        if self._settings.search and not self.searching and not self._found():
+        if self._settings.search and not self.searching and not self._found() and self.target.in_sight:
             self.searching = self._search.checked(self.target.x, self.target.y)
+            self.saw_it_gone = self.searching and self.target.exact
         self._choose_goal()
 
     def _found(self) -> Thing | None:
         """The thing at the place where the duck remembers the item."""
+        if self.target.relation == "beside":
+            return self._candidate(near=self.target)
+        if not self.target.in_sight:
+            return None
         things = [t for t in self._around.things if self._around.owner(t) == self.target]
         return min(things, key=lambda t: math.dist((t.x, t.y), (self.target.x, self.target.y)), default=None)
 
-    def _candidate(self) -> Thing | None:
+    def _candidate(self, near: Place | None = None) -> Thing | None:
         """The nearest thing that isn't in memory and that nobody has said no to."""
         x, y, _ = self._localizer.pose
         things = [
             t for t in self._around.things
             if self._around.owner(t) in (None, self.target)
             and all(math.dist((t.x, t.y), r) > SAME_ITEM for r in self._rejected)
+            and (near is None or math.dist((t.x, t.y), (near.x, near.y)) < NEARBY)
         ]
         return min(things, key=lambda t: math.dist((t.x, t.y), (x, y)), default=None)
 
@@ -126,15 +136,19 @@ class Walk:
             goal = (self.target.x, self.target.y)
         obstacles = self._obstacles(goal)
         moved = math.dist(goal, self.goal)
-        stop_distance = self._settings.stop_distance if thing or not self.searching else LOOK_FROM
+        stop_distance = self._settings.stop_distance
+        if not thing and (self.searching or not self.target.exact):
+            stop_distance = LOOK_FROM if self.target.in_sight else AT_FURNITURE
         self.goal = goal
         if moved > 0.03 or stop_distance != self._stop_distance or _changed(obstacles, self._planned_around):
             self._stop_distance = stop_distance
             self._plan()
 
     def _reached(self) -> None:
-        if self.searching and self._candidate():
-            self.asking = self.goal
+        if not self.target.in_sight:
+            self.arrived = True  # nothing to see, so go by what the duck was told
+        elif (self.searching and self._candidate()) or (not self.target.exact and self._found()):
+            self.asking, self.asked = self.goal, True
         elif self.searching:
             self._search.give_up_on(self.goal)
             self._choose_goal()
@@ -146,7 +160,7 @@ class Walk:
 
     def _obstacles(self, goal: tuple[float, float] | None = None) -> list[Box]:
         boxes = [Box(f.x, f.y, f.width / 2, f.depth / 2) for f in self._memory.furniture]
-        boxes += [Box(p.x, p.y) for p in self._memory.all() if p != self.target]
+        boxes += [Box(p.x, p.y) for p in self._memory.all() if p.exact and p != self.target]
         if self._settings.avoid_new_things:
             boxes += self._around.new_furniture
             boxes += [Box(t.x, t.y) for t in self._around.things if (t.x, t.y) != goal]

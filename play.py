@@ -11,20 +11,23 @@ import queue
 import sys
 import threading
 import time
-from pathlib import Path
 from typing import Callable
 
+import mujoco
 import mujoco.viewer
 import numpy as np
 
-from duck_finder import sound
+from duck_finder import sound, storage
 from duck_finder.finder import Walk
-from duck_finder.localize import Localizer
+from duck_finder.localize import Localizer, Pose
 from duck_finder.memory import Memory
-from duck_finder.rearrange import move_furniture, move_item
-from duck_finder.sensor import Surroundings
+from duck_finder.rearrange import move_furniture, move_item, show, spot_ahead, spot_beside
+from duck_finder.sensor import Surroundings, to_room
 from duck_finder.simulator import DECISION_SECONDS, ROOM_SIZE, Simulator
-from duck_finder.understand import find_furniture, find_items, wants_to_move, yes_or_no
+from duck_finder.speak import Speaker
+from duck_finder.understand import (
+    Lesson, find_furniture, find_items, find_lesson, wants_to_forget, wants_to_move, yes_or_no
+)
 
 RIGHT, LEFT, DOWN, UP = 262, 263, 264, 265  # GLFW key codes
 WALK_SPEED = 0.3  # m/s; the walking policy stands still below about 0.3
@@ -39,6 +42,8 @@ HELP = """
 Ask:    type a question here, such as "Where are the scissors?"
         Name several things and the duck visits them in that order
         It quacks each time it reaches one
+Teach:  type "my passport is by the sofa", or drive the duck to it and type "my passport is here"
+        "Forget the passport" makes it forget again
 Drive:  click the simulator window, then press an arrow key once
         Up = walk, Left/Right = turn, Down = stop
         This also takes over while the duck is on its way somewhere.
@@ -74,41 +79,38 @@ class Driver:
 class Game:
     """Decides, 50 times a second, whether the duck follows a route or the arrow keys."""
 
-    def __init__(self, room: Memory, memory: Memory, on_arrive: Callable[[], None] = lambda: None):
+    def __init__(self, room: Memory, memory: Memory, start: Pose = START, on_arrive: Callable[[], None] = lambda: None):
         self.room = room  # where things really are, which the duck never gets to see
         self.memory = memory  # where the duck thinks they are
         self.on_arrive = on_arrive
-        self.sim = Simulator(room, *START)
+        self.speaker = Speaker(memory)
+        self.sim = Simulator(room, *start)
         self.surroundings = Surroundings(memory, ROOM_SIZE)
         self.random = np.random.default_rng()
         self.localizer = Localizer(self.sim.pose, POSITION_ERROR)
         self.driver = Driver()
         self.walk = None  # set while the duck is walking to an item
-        self.stops = []  # places still to visit, starting with the current one
+        self.stops = []  # names of the items still to visit, starting with the current one
         self.started = 0.0
         self.finished = None  # the last walk, so that you can still say "no, that's not it"
 
     def hear(self, sentence: str) -> str:
         """Take in whatever was typed and return the reply."""
+        self.speaker.heard(sentence)
+        items = find_items(sentence, [p.item for p in self.memory.all()])
         if wants_to_move(sentence):
-            return self._rearrange(sentence)
-        if self.walk and self.walk.asking and yes_or_no(sentence) is not None:
-            return self._answered(yes_or_no(sentence), find_items(sentence))
-        if self.finished and not self.stops and yes_or_no(sentence) is False:
-            self.walk, self.stops = self.finished, [self.finished.target]
+            return self._rearrange(items, find_furniture(sentence))
+        if wants_to_forget(sentence):
+            return self._forget(items)
+        answer = yes_or_no(sentence)
+        if self.walk and self.walk.asking and answer is not None:
+            return self._answered(answer, items)
+        if self.finished and not self.stops and answer is False:
+            self.walk, self.stops = self.finished, [self.finished.target.item]
             self.finished, self.started = None, self.sim.time
-            return self._answered(False, find_items(sentence))
-        return self.ask(sentence)
-
-    def ask(self, sentence: str) -> str:
-        found = [self.memory.recall(item) for item in find_items(sentence)]
-        stops = [place for place in found if place]
-        if not stops:
-            return "I don't remember where that is."
-        self.stop()
-        self.stops = stops
-        self._set_off()
-        return "I remember: " + "; ".join(f"{p.item}, {p.where}" for p in stops) + ". Follow me!"
+            return self._answered(False, items)
+        lesson = find_lesson(sentence)
+        return self._learn(lesson) if lesson else self._ask(items)
 
     def press(self, key: int) -> str | None:
         if key not in (UP, DOWN, LEFT, RIGHT):
@@ -116,14 +118,14 @@ class Game:
         was_busy = bool(self.stops)
         self.stop()
         self.driver.press(key)
-        return "OK, you're driving." if was_busy else None
+        return self.speaker.say("driving") if was_busy else None
 
     def stop(self) -> None:
         self.driver.press(DOWN)
         self.walk, self.finished, self.stops = None, None, []
 
     def step(self) -> str | None:
-        """Move the duck on by 0.02 seconds. Returns a message when it reaches an item."""
+        """Move the duck on by 0.02 seconds. Returns a message when something happens."""
         if not self.stops:
             self._move(*self.driver.command())
             return None
@@ -133,6 +135,7 @@ class Game:
                 self._set_off()
             return None
 
+        say, name = self.speaker.say, self.speaker.name(self.stops[0])
         was_searching, was_asking = self.walk.searching, self.walk.asking
         self.walk.step()
         if self.walk.asking:
@@ -140,25 +143,41 @@ class Game:
             if was_asking:
                 return None
             self.on_arrive()
-            return f"I found something. Is this it: {self.stops[0].item}? (yes or no)"
+            return say("found", item=name)
         if self.walk.searching and not was_searching:
-            return f"It's not where I remember: {self.stops[0].item}. I'll look around."
+            return say("searching" if self.walk.saw_it_gone else "looking_nearby", item=name)
         seconds = self.sim.time - self.started
         if not (self.walk.arrived or self.walk.gave_up) and seconds <= GIVE_UP_SECONDS:
             return None
-        place = self.stops.pop(0)
+        self.stops.pop(0)
+        place = self.walk.target
         if self.walk.arrived:
-            if not self.walk.searching:  # otherwise it has already called out, when it asked
+            if not self.walk.asked:  # otherwise it has already called out, when it asked
                 self.on_arrive()
-            message = f"Here we are: {place.item}! That took {seconds:.0f} seconds."
+            message = say("arrived", item=name, seconds=round(seconds))
+            if not place.in_sight:
+                message = say("arrived_out_of_sight", item=name, place=self.speaker.where(place))
         else:
-            message = f"I couldn't find this one: {place.item}."
-        self.finished = self.walk if self.walk.arrived else None
+            message = say("gave_up", item=name)
+        self.finished = self.walk if self.walk.arrived and place.in_sight else None
         self.walk, self.started = None, self.sim.time
-        return message + (f" Next: {self.stops[0].item}." if self.stops else "")
+        return message + (say("next", item=self.speaker.name(self.stops[0])) if self.stops else "")
+
+    def save(self) -> None:
+        storage.save(self.room, self.memory, self.sim.pose)
+
+    def _ask(self, items: list[str]) -> str:
+        stops = [item for item in items if self.memory.recall(item)]
+        if not stops:
+            return self.speaker.say("unknown")
+        self.stop()
+        self.stops = stops
+        self._set_off()
+        entries = [self.speaker.entry(self.memory.recall(item)) for item in stops]
+        return self.speaker.say("remember", list=self.speaker.say("separator").join(entries))
 
     def _set_off(self) -> None:
-        target = self.memory.recall(self.stops[0].item)
+        target = self.memory.recall(self.stops[0])
         self.walk = Walk(self.sim, self.localizer, target, self.memory, surroundings=self.surroundings)
         self.started = self.sim.time
 
@@ -166,26 +185,86 @@ class Game:
         x, y = self.walk.goal
         self.walk.answer(yes)
         if yes:
-            place = self.memory.recall(self.stops[0].item)
-            return f"Got it. I'll remember: {place.item}, {place.where}."
-        others = [item for item in items if item != self.stops[0].item]
-        if not others:
-            return "OK, I'll keep looking."
-        place = self.memory.update(others[0], x, y)
-        return f"OK, I'll remember: {place.item}, {place.where}. I'll keep looking."
+            place = self.memory.recall(self.stops[0])
+            return self.speaker.say("learned", item=self.speaker.name(place.item), place=self.speaker.where(place))
+        others = [item for item in items if item != self.stops[0]]
+        reply = self.speaker.say("keep_looking")
+        if others:
+            place = self.memory.update(others[0], x, y)
+            name, where = self.speaker.name(place.item), self.speaker.where(place)
+            reply = self.speaker.say("learned", item=name, place=where) + " " + reply
+        return reply
 
-    def _rearrange(self, sentence: str) -> str:
+    def _learn(self, lesson: Lesson) -> str:
+        """Remember what you said. In the simulator, saying it also puts the thing there."""
+        item, piece = lesson.item, next((f for f in self.room.furniture if f.name == lesson.furniture), None)
+        spot = self.memory.spot_at(lesson.furniture, self.localizer.pose[:2])
+        if lesson.relation != "here" and not (piece and spot):
+            known = self.speaker.names([f.name for f in self.memory.furniture])
+            return self.speaker.say("unknown_place", list=known)
+
+        is_new = not self.room.recall(item)
+        if lesson.relation == "here":
+            ahead = spot_ahead(self.sim, self.room, item)
+            real = ahead and to_room(self.sim.pose, ahead)
+        elif lesson.relation == "beside":
+            real = spot_beside(self.room, piece, item, self.sim.pose[:2], self.random)
+        else:
+            real = piece.x, piece.y
+        if not real or (is_new and len(self.room.all()) >= self.sim.item_limit):
+            return self.speaker.say("no_room")
+
+        if item in self.stops:
+            self.stop()
+        if lesson.relation in ("on", "in", "under"):
+            self.room.teach(item, piece.name, lesson.relation, real)
+        else:
+            self.room.update(item, *real)
+        if lesson.relation == "here":
+            place = self.memory.update(item, *to_room(self.localizer.pose, ahead))
+        else:
+            place = self.memory.teach(item, piece.name, lesson.relation, spot)
+        color = show(self.sim, self.room, item)
+        reply = self.speaker.say("taught", item=self.speaker.name(item), place=self.speaker.where(place))
+        return reply + (self.speaker.color(color) if is_new and color and place.in_sight else "")
+
+    def _forget(self, items: list[str]) -> str:
+        if not items:
+            return self.speaker.say("unknown")
+        if set(items) & set(self.stops):
+            self.stop()
+        for item in items:
+            self.memory.forget(item)
+        return self.speaker.say("forgotten", list=self.speaker.names(items))
+
+    def _rearrange(self, items: list[str], furniture: list[str]) -> str:
         """Move things in the room behind the duck's back."""
-        done = [i for i in find_items(sentence) if move_item(self.sim, self.room, i, self.random)]
-        if not find_items(sentence):
-            done += [f for f in find_furniture(sentence) if move_furniture(self.sim, self.room, f, self.random)]
+        done = [i for i in items if self.room.recall(i) and move_item(self.sim, self.room, i, self.random)]
+        if not items:
+            done += [f for f in furniture if move_furniture(self.sim, self.room, f, self.random)]
         if not done:
-            return "I couldn't move anything. Try \"hide the scissors\" or \"move the table\"."
-        return "Moved: " + ", ".join(done) + ". The duck doesn't know."
+            return self.speaker.say("cannot_move")
+        return self.speaker.say("moved", list=self.speaker.names(done))
 
     def _move(self, forward: float, turn: float) -> None:
         self.sim.step(forward, turn)
         self.localizer.update(self.sim.pose, DECISION_SECONDS)
+
+
+def label(viewer, room: Memory) -> None:
+    """Write the names of things in the window. Its font has no Chinese characters."""
+    signs = [(p.item, (p.x, p.y, 0.1)) for p in room.all() if p.in_sight and p.item.isascii()]
+    signs += [(f.name, (f.x, f.y, f.height + 0.03)) for f in room.furniture]
+    with viewer.lock():
+        scene = viewer.user_scn
+        scene.ngeom = 0
+        for text, where in signs[:scene.maxgeom]:
+            geom = scene.geoms[scene.ngeom]
+            mujoco.mjv_initGeom(
+                geom, mujoco.mjtGeom.mjGEOM_LABEL, np.zeros(3), np.array(where), np.eye(3).ravel(), np.ones(4, np.float32)
+            )
+            geom.label = text
+            scene.ngeom += 1
 
 
 def read_questions(questions: queue.Queue) -> None:
@@ -201,9 +280,8 @@ def say(message: str | None) -> None:
 
 
 def main() -> None:
-    file = Path(__file__).parent / "data/room.json"
-    memory = Memory.load(file)
-    game = Game(Memory.load(file), memory, on_arrive=sound.play)
+    room, memory, start = storage.load(START)
+    game = Game(room, memory, start, on_arrive=sound.play)
     questions, keys = queue.Queue(), queue.Queue()
 
     print(HELP)
@@ -216,6 +294,7 @@ def main() -> None:
         ]
         threading.Thread(target=read_questions, args=(questions,), daemon=True).start()
 
+        label(viewer, game.room)
         next_step = time.perf_counter()
         quitting = False
         try:
@@ -223,15 +302,22 @@ def main() -> None:
                 while not questions.empty():
                     sentence = questions.get()
                     quitting = quitting or not sentence
-                    say(game.hear(sentence) if sentence else None)
+                    if sentence:
+                        say(game.hear(sentence))
+                        game.save()
+                        label(viewer, game.room)
                 while not keys.empty():
                     say(game.press(keys.get()))
-                say(game.step())
+                message = game.step()
+                if message:
+                    say(message)
+                    game.save()
                 viewer.sync()
                 next_step = max(next_step + DECISION_SECONDS, time.perf_counter() - DECISION_SECONDS)
                 time.sleep(max(0.0, next_step - time.perf_counter()))
         except KeyboardInterrupt:
             pass
+        game.save()
 
     # Let the window finish closing, then exit without waiting for the thread that reads the terminal
     for thread in window_threads:

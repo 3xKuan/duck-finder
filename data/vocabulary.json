@@ -12,6 +12,22 @@
     "bed": ["bed", "床"],
     "table": ["table", "desk", "桌子"]
   },
+  "teach": [
+    "^(?:remember(?: that)?[:,]?\\s*|i(?:'ve| have)? (?:put|left)\\s+)(?:my |the |an? )?(?P<item>.+?),?(?: is| are)? (?P<place>(?:right )?here|(?:by|beside|next to|near|in front of|in|inside|on|under|at) .+)$",
+    "^(?:my |the |an? )?(?P<item>.+?) (?:is|are) (?P<place>(?:right )?here|(?:by|beside|next to|near|in front of|in|inside|on|under|at) .+)$",
+    "^(?:記住|記得|幫我記一下|幫我記)?[，,：:\\s]*(?:我把|把)?(?:我的)?(?P<item>.+?)放?在(?P<place>.+?)了?$"
+  ],
+  "asks": {
+    "starts_with": ["what", "is", "are", "can", "did", "do", "have you", "take me", "find"],
+    "contains": ["where", "who", "?", "？", "哪", "誰", "嗎", "什麼", "呢"]
+  },
+  "here": ["here", "這裡", "這邊", "這"],
+  "relations": {
+    "on": ["on (?:top of )?(?:the |my )?{}", "{}上"],
+    "in": ["(?:in|inside) (?:the |my )?{}", "{}裡"],
+    "under": ["under (?:the |my )?{}", "{}下", "{}底下"]
+  },
+  "forget": ["forget", "忘記", "忘掉"],
   "move": ["move", "hide", "移動", "搬", "藏"],
   "yes": ["yes", "y", "yeah", "yep", "correct", "對", "是", "是的", "沒錯"],
   "no": ["no", "n", "nope", "不是", "不對", "不"],

@@ -1,8 +1,9 @@
 """Automatic test: ask every question, then walk through random furnished rooms.
 
-There are three tests of 100 trips. In the first, everything is where the duck remembers it. In
-the second, furniture stands in its way. In the third, the item has moved. The same 100 trips
-are walked once for each size of position error.
+There are four tests of 100 trips. In the first, everything is where the duck remembers it. In
+the second, furniture stands in its way. In the third, the item has moved. In the fourth, the
+duck was only told which furniture the item is beside. The same 100 trips are walked once for
+each size of position error.
 
     python -m evaluation.run                                         # final test
     python -m evaluation.run --seed 7 --trips 20 --out output/dev    # while developing
@@ -25,11 +26,12 @@ from duck_finder.finder import go_to
 from duck_finder.localize import Localizer
 from duck_finder.memory import Furniture, Memory, Place
 from duck_finder.navigate import Box, Settings, plan_path
+from duck_finder.rearrange import spot_beside
 from duck_finder.simulator import ROOM_SIZE, Simulator
-from duck_finder.understand import ALIASES, find_items
+from duck_finder.understand import ALIASES, find_items, find_lesson
 
 HERE = Path(__file__).parent
-FINAL_SEED = 2027  # for the final test only; use another seed while tuning the code, and a new one for each version
+FINAL_SEED = 2028  # for the final test only; use another seed while tuning the code, and a new one for each version
 
 
 # name, width along the wall, depth, height, stands against a wall
@@ -154,9 +156,25 @@ def move_items(trip: dict, seed: int) -> dict | None:
     return {**trip, "room": Memory(list(places.values()), memory.furniture)}
 
 
+def teach_item(trip: dict, seed: int) -> dict | None:
+    """Put the target beside some furniture, and tell the duck only which furniture that is."""
+    rng = np.random.default_rng([seed, trip["trip"], 3])
+    memory, item, start = trip["memory"], trip["target"], trip["start"][:2]
+    piece = memory.furniture[int(rng.integers(len(memory.furniture)))]
+    spot = spot_beside(memory, piece, item, start, rng)
+    if not spot:
+        return None
+    room = Memory(memory.all(), memory.furniture)
+    room.update(item, *spot)
+    taught = Memory(memory.all(), memory.furniture)
+    taught.teach(item, piece.name, "beside", taught.spot_at(piece.name, start))
+    return {**trip, "room": room, "memory": taught}
+
+
 def make_trips(test: str, seed: int, count: int, pool: ProcessPoolExecutor) -> list[dict]:
     """The first `count` random rooms in which this test can be set up."""
-    change = {"furniture_in_the_way": put_furniture_in_the_way, "item_moved": move_items}.get(test)
+    changes = {"furniture_in_the_way": put_furniture_in_the_way, "item_moved": move_items, "taught": teach_item}
+    change = changes.get(test)
     if not change:
         return list(pool.map(random_trip, [seed] * count, range(count)))
     trips, number = [], 0
@@ -244,6 +262,16 @@ def check(results: list[dict], rules: dict) -> dict:
     }
 
 
+def understood(sentence: str) -> list | None:
+    """What a sentence teaches, in the form used in teaching.json."""
+    lesson = find_lesson(sentence)
+    return lesson and [lesson.item, "here" if lesson.relation == "here" else lesson.furniture]
+
+
+def _load(name: str) -> dict:
+    return json.loads((HERE / name).read_text(encoding="utf-8"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=FINAL_SEED)
@@ -253,14 +281,19 @@ def main() -> None:
                         help="switch off part of what the duck can do, to compare")
     parser.add_argument("--out", type=Path, default=HERE / "results")
     args = parser.parse_args()
-    rules = json.loads((HERE / "criteria.json").read_text())
+    rules = _load("criteria.json")
     count = args.trips or rules["trips"]
     settings = Settings(**{name: False for name in args.without})
 
-    by_language = json.loads((HERE / "questions.json").read_text(encoding="utf-8"))
-    questions = [pair for pairs in by_language.values() for pair in pairs]
+    questions = [pair for pairs in _load("questions.json").values() for pair in pairs]
     wrong = [
         {"question": q, "expected": want, "got": find_items(q)} for q, want in questions if find_items(q) != want
+    ]
+
+    lessons = [pair for pairs in _load("teaching.json").values() for pair in pairs]
+    lessons += [(q, None) for q, _ in questions]  # none of the questions teaches anything
+    misunderstood = [
+        {"sentence": s, "expected": want, "got": got} for s, want in lessons if (got := understood(s)) != want
     ]
 
     results, rows = {}, []
@@ -278,9 +311,12 @@ def main() -> None:
         "switched_off": args.without,
         "questions": len(questions), "questions_correct": len(questions) - len(wrong),
         "wrong_questions": wrong,
+        "lessons": len(lessons), "lessons_correct": len(lessons) - len(misunderstood),
+        "misunderstood_lessons": misunderstood,
         "results": results,
         "passed": {
             "questions": 1 - len(wrong) / len(questions) >= rules["questions_correct_at_least"],
+            "lessons": 1 - len(misunderstood) / len(lessons) >= rules["teaching_correct_at_least"],
             **{name: check(r, rules) for name, r in results.items()},
         },
     }

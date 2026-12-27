@@ -15,6 +15,7 @@ from duck_finder.finder import Walk
 from duck_finder.localize import Localizer
 from duck_finder.memory import Furniture, Memory
 from duck_finder.sensor import Surroundings
+from duck_finder.speak import Speaker
 from duck_finder.simulator import DECISION_SECONDS, ROOM_SIZE, Simulator
 from duck_finder.understand import find_items
 
@@ -53,7 +54,7 @@ def record() -> list[dict]:
         def show(state: str, seconds: float = 0.0) -> None:
             place = memory.recall(item)
             frames.extend([{
-                "question": question, "item": item, "where": place.where, "remembered": (place.x, place.y),
+                "question": question, "item": item, "where": Speaker(memory).where(place), "remembered": (place.x, place.y),
                 "qpos": sim.data.qpos.copy(), "distance": math.dist(sim.pose[:2], (really.x, really.y)),
                 "seconds": sim.time - start, "state": state,
             }] * max(1, int(FPS * seconds)))

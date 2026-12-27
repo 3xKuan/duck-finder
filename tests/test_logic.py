@@ -1,18 +1,20 @@
 """Tests that run without downloading any models."""
 
+import json
 import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from duck_finder import sound
+from duck_finder import sound, storage
 from duck_finder.localize import Localizer
 from duck_finder.memory import Furniture, Memory, Place
 from duck_finder.navigate import Box, Navigator, angle_difference, plan_path
 from duck_finder.search import Search
 from duck_finder.sensor import Surroundings
-from duck_finder.understand import find_furniture, find_items, wants_to_move, yes_or_no
+from duck_finder.speak import Speaker
+from duck_finder.understand import Lesson, find_furniture, find_items, find_lesson, wants_to_move, yes_or_no
 from play import DOWN, LEFT, RIGHT, UP, Driver
 
 ROOM = Path(__file__).parent.parent / "data/room.json"
@@ -170,10 +172,59 @@ def test_search_starts_near_the_old_place_and_moves_on():
     assert search.next_place((0.5, 0.0, 0.0), first, []) != first
 
 
-def test_memory_describes_a_new_place(around):
-    assert around._memory.update("keys", 0.0, -0.5).where == "near the table"
-    assert around._memory.update("keys", 0.0, 1.0).where == "out on the floor"
-    assert around._memory.recall("keys").y == 1.0
+def test_replies_follow_the_language_of_the_sentence(around):
+    memory = around._memory
+    speaker = Speaker(memory)
+    assert speaker.where(memory.update("keys", 0.0, -0.5)) == "near the table"
+    assert speaker.where(memory.update("keys", 0.0, 1.0)) == "out on the floor"
+    assert speaker.where(memory.teach("keys", "table", "under", (0.0, 0.0))) == "under the table"
+    speaker.heard("\u9470\u5319")  # Chinese: keys
+    assert not speaker.entry(memory.recall("keys")).isascii()
+
+
+def test_replies_exist_in_both_languages():
+    replies = json.loads((ROOM.parent / "replies.json").read_text(encoding="utf-8"))
+    assert replies["en"].keys() == replies["zh"].keys()
+
+
+@pytest.mark.parametrize("sentence, lesson", [
+    ("My passport is by the sofa.", Lesson("passport", "sofa", "beside")),
+    ("the shears are on the desk", Lesson("scissors", "table", "on")),
+    ("I put my hat in the bookshelf", Lesson("hat", "bookshelf", "in")),
+    ("my hat is here", Lesson("hat", None, "here")),
+    ("\u8b77\u7167\u5728\u6c99\u767c\u65c1\u908a", Lesson("\u8b77\u7167", "sofa", "beside")),  # Chinese: passport by the sofa
+    ("Is my passport by the sofa?", None),
+    ("where is my passport", None),
+])
+def test_find_lesson(sentence, lesson):
+    assert find_lesson(sentence) == lesson
+
+
+def test_taught_names_do_not_hide_each_other():
+    taught = ["passport", "passport cover", "glasses case"]
+    assert find_items("where is my passport cover", taught) == ["passport cover"]
+    assert find_items("glasses case and passport", taught) == ["glasses case", "passport"]
+    assert find_items("where are my glasses", taught) == ["glasses"]
+
+
+def test_spot_beside_furniture_is_free(around):
+    memory = around._memory
+    assert memory.spot_at("fridge", (0, 0)) is None
+    memory.update("keys", *memory.spot_at("table", (0, 0)))
+    spot = memory.spot_at("table", (0, 0))
+    assert math.dist(spot, (memory.recall("keys").x, memory.recall("keys").y)) > 0.3
+    assert max(map(abs, spot)) < 1.3
+
+
+def test_saving_and_loading(tmp_path):
+    room, memory, start = storage.load((0, 0, 0), tmp_path / "saved.json")
+    memory.teach("passport", "sofa", "beside", (0.5, -1.0))
+    memory.forget("keys")
+    storage.save(room, memory, (0.1, 0.2, 0.3), tmp_path / "saved.json")
+    room, again, start = storage.load((0, 0, 0), tmp_path / "saved.json")
+    assert start == (0.1, 0.2, 0.3)
+    assert again.all() == memory.all() and again.furniture == memory.furniture
+    assert room.recall("keys")  # still in the room, although the duck has forgotten it
 
 
 @pytest.mark.parametrize("sentence, answer", [
