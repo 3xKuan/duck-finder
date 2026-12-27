@@ -19,7 +19,8 @@ class Settings:
     stop_turn_deg: float = 10.0  # walk again once within this angle
     stop_distance: float = 0.22  # meters from the target at which to stop
     waypoint_distance: float = 0.10  # meters from a waypoint at which to move on to the next
-    clearance: float = 0.20  # meters to keep between the route and other items
+    clearances: tuple[float, ...] = (0.32, 0.26, 0.20)  # meters to keep between the route and obstacles, best first
+    use_sensor: bool = True  # steer by the distance sensor once it sees the item
 
 
 def angle_difference(target: float, current: float) -> float:
@@ -30,8 +31,50 @@ def angle_difference(target: float, current: float) -> float:
 Point = tuple[float, float]
 
 
-def distance_to_segment(p: Point, a: Point, b: Point) -> float:
-    """Shortest distance from point p to the segment ab."""
+@dataclass(frozen=True)
+class Box:
+    """Something to stay clear of. An item is a box of size zero."""
+
+    x: float
+    y: float
+    half_width: float = 0.0
+    half_depth: float = 0.0
+
+    def corners(self) -> list[Point]:
+        return [
+            (self.x + i * self.half_width, self.y + j * self.half_depth)
+            for i, j in ((1, 1), (-1, 1), (-1, -1), (1, -1))
+        ]
+
+    def distance_to_point(self, p: Point) -> float:
+        dx = max(abs(p[0] - self.x) - self.half_width, 0.0)
+        dy = max(abs(p[1] - self.y) - self.half_depth, 0.0)
+        return math.hypot(dx, dy)
+
+    def distance_to_segment(self, a: Point, b: Point) -> float:
+        if self._crosses(a, b):
+            return 0.0
+        return min(
+            self.distance_to_point(a), self.distance_to_point(b),
+            *(_point_to_segment(c, a, b) for c in self.corners()),
+        )
+
+    def _crosses(self, a: Point, b: Point) -> bool:
+        enter, leave = 0.0, 1.0
+        for start, end, center, half in (
+            (a[0], b[0], self.x, self.half_width), (a[1], b[1], self.y, self.half_depth)
+        ):
+            step = end - start
+            if step == 0:
+                if abs(start - center) > half:
+                    return False
+                continue
+            t1, t2 = (center - half - start) / step, (center + half - start) / step
+            enter, leave = max(enter, min(t1, t2)), min(leave, max(t1, t2))
+        return enter <= leave
+
+
+def _point_to_segment(p: Point, a: Point, b: Point) -> float:
     dx, dy = b[0] - a[0], b[1] - a[1]
     length2 = dx * dx + dy * dy
     t = 0.0 if length2 == 0 else ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2
@@ -39,22 +82,29 @@ def distance_to_segment(p: Point, a: Point, b: Point) -> float:
     return math.dist(p, (a[0] + t * dx, a[1] + t * dy))
 
 
-def plan_path(start: Point, target: Point, obstacles: list[Point], limit: float, clearance: float) -> list[Point]:
-    """Return the points of the shortest clear route, ending at the target.
+def plan_path(
+    start: Point, target: Point, obstacles: list[Box], limit: float, clearance: float
+) -> list[Point] | None:
+    """Return the points of the shortest clear route, ending at the target, or None.
 
-    Places 8 candidate points around each item and joins them with Dijkstra's algorithm.
-    limit is the distance from the room's center to the edge of the walkable area.
-    If the duck starts right next to an item, it only has to avoid getting any closer.
-    If there is no clear route, the duck heads straight for the target.
+    Places candidate points around the corners of each obstacle and joins them with
+    Dijkstra's algorithm. limit is the distance from the room's center to the edge of the
+    walkable area. If the start or the target is right next to an obstacle, the route only
+    has to avoid getting any closer to it there.
     """
-    from_start = [min(clearance, 0.99 * math.dist(start, o)) for o in obstacles]
-    ring = clearance * 1.3
     points = [start, target]
-    for ox, oy in obstacles:
-        for k in range(8):
-            p = (ox + ring * math.cos(k * math.pi / 4), oy + ring * math.sin(k * math.pi / 4))
-            if max(abs(p[0]), abs(p[1])) <= limit and all(math.dist(p, o) >= clearance for o in obstacles):
-                points.append(p)
+    for box in obstacles:
+        for k, (cx, cy) in enumerate(box.corners()):
+            for angle in (k * math.pi / 2 + j * math.pi / 4 for j in range(3)):
+                p = (cx + 1.1 * clearance * math.cos(angle), cy + 1.1 * clearance * math.sin(angle))
+                if max(abs(p[0]), abs(p[1])) <= limit and all(
+                    o.distance_to_point(p) >= clearance for o in obstacles
+                ):
+                    points.append(p)
+
+    margins = [[clearance] * len(obstacles)] * len(points)
+    for i in (0, 1):
+        margins[i] = [min(clearance, 0.99 * o.distance_to_point(points[i])) for o in obstacles]
 
     best = {0: 0.0}
     previous: dict[int, int] = {}
@@ -74,11 +124,13 @@ def plan_path(start: Point, target: Point, obstacles: list[Point], limit: float,
             new_cost = cost + math.dist(points[i], p)
             if j in done or new_cost >= best.get(j, math.inf):
                 continue
-            margins = from_start if i == 0 else [clearance] * len(obstacles)
-            if all(distance_to_segment(o, points[i], p) >= m for o, m in zip(obstacles, margins)):
+            if all(
+                o.distance_to_segment(points[i], p) >= min(m, n)
+                for o, m, n in zip(obstacles, margins[i], margins[j])
+            ):
                 best[j], previous[j] = new_cost, i
                 heapq.heappush(queue, (new_cost, j))
-    return [target]
+    return None
 
 
 class Navigator:

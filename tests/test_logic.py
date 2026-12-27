@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 
 from duck_finder import sound
-from duck_finder.memory import Memory
-from duck_finder.navigate import Navigator, angle_difference, distance_to_segment, plan_path
+from duck_finder.localize import Localizer
+from duck_finder.memory import Memory, Place
+from duck_finder.navigate import Box, Navigator, angle_difference, plan_path
+from duck_finder.sensor import Spotter
 from duck_finder.understand import find_items
 from play import DOWN, LEFT, RIGHT, UP, Driver
 
@@ -55,21 +57,75 @@ def test_navigator_reaches_target_with_ideal_walker(heading):
 
 
 def test_path_goes_straight_when_clear():
-    assert plan_path((0, 0), (1, 0), [(0.5, 0.8)], 1.35, 0.2) == [(1, 0)]
+    assert plan_path((0, 0), (1, 0), [Box(0.5, 0.8)], 1.35, 0.2) == [(1, 0)]
 
 
 def test_path_avoids_item_in_the_way():
-    start, target, item = (0, 0), (1, 0), (0.5, 0.0)
+    start, target, item = (0, 0), (1, 0), Box(0.5, 0.0)
     path = [start, *plan_path(start, target, [item], 1.35, 0.2)]
     assert path[-1] == target and len(path) > 2
-    assert all(distance_to_segment(item, a, b) >= 0.2 for a, b in zip(path, path[1:]))
+    assert all(item.distance_to_segment(a, b) >= 0.2 for a, b in zip(path, path[1:]))
 
 
 def test_path_backs_away_from_an_item_beside_the_start():
-    start, target, item = (0, 0), (1, 0), (0.12, 0.0)
+    start, target, item = (0, 0), (1, 0), Box(0.12, 0.0)
     path = [start, *plan_path(start, target, [item], 1.35, 0.2)]
     assert len(path) > 2
-    assert distance_to_segment(item, path[0], path[1]) >= 0.11
+    assert item.distance_to_segment(path[0], path[1]) >= 0.11
+
+
+def test_path_goes_around_furniture():
+    start, target, table = (-1, 0), (1, 0), Box(0, 0.1, 0.3, 0.4)
+    path = [start, *plan_path(start, target, [table], 1.35, 0.2)]
+    assert path[-1] == target and len(path) > 2
+    assert all(table.distance_to_segment(a, b) >= 0.2 for a, b in zip(path, path[1:]))
+
+
+def test_no_path_through_a_blocked_room():
+    assert plan_path((-1, 0), (1, 0), [Box(0, 0, 0.1, 1.5)], 1.35, 0.2) is None
+
+
+def test_distance_from_box_to_line():
+    box = Box(0, 0, 0.5, 0.5)
+    assert box.distance_to_segment((-1, 0), (1, 0)) == 0  # straight through, with both ends outside
+    assert box.distance_to_segment((-1, 0.8), (1, 0.8)) == pytest.approx(0.3)
+    assert box.distance_to_segment((0.8, 0.9), (0.8, 2)) == pytest.approx(0.5)  # nearest to the corner
+
+
+def test_position_is_off_by_exactly_the_error():
+    localizer = Localizer((0, 0, 0), error=0.15)
+    for i in range(100):
+        localizer.update((i * 0.01, 0, 0), 0.02)
+        assert math.dist(localizer.position[:2], (i * 0.01, 0)) == pytest.approx(0.15)
+    assert math.dist(localizer.odometry[:2], (0.99, 0)) < 0.06
+
+
+def spotter_after(column, position):
+    """Look three times with one column of the sensor seeing these (forward, left, height) points."""
+    scan = np.full((8, 8, 3), np.nan)
+    scan[:len(column), 3] = column
+    target = Place("keys", "", 1.0, 0.0)
+    spotter = Spotter(target, [target, Place("wallet", "", 1.0, 0.5)])
+    for _ in range(3):
+        spotter.look(scan, position, (0.0, 0.0, 0.0))
+    return spotter
+
+
+def test_sensor_corrects_the_position():
+    # The item is really 0.57 + 0.03 m ahead, so the duck must be at x = 0.4 and not at 0.5
+    position = (0.5, 0.0, 0.0)
+    spotter = spotter_after([(0.57, 0.0, 0.03), (0.4, 0.0, 0.0)], position)
+    assert spotter.spotted
+    assert spotter.correct(position, (0.0, 0.0, 0.0)) == pytest.approx((0.4, 0.0, 0.0))
+
+
+@pytest.mark.parametrize("column, position", [
+    ([(0.5, 0.0, 0.001)], (0.5, 0.0, 0.0)),  # bare floor
+    ([(0.5, 0.0, 0.2), (0.5, 0.0, 0.03)], (0.5, 0.0, 0.0)),  # the bottom of a sofa
+    ([(0.5, 0.0, 0.03)], (0.47, 0.35, 0.0)),  # closer to where the wallet should be
+])
+def test_sensor_ignores_other_things(column, position):
+    assert not spotter_after(column, position).spotted
 
 
 def test_driving_keys():

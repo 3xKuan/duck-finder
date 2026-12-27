@@ -15,7 +15,7 @@ import onnxruntime as ort
 from bam.model import load_model
 from bam.mujoco import MujocoController
 
-from .memory import Place
+from .memory import Memory
 
 ASSETS = Path(__file__).parent.parent / "assets"
 SCENE = ASSETS / "microduck_rl/src/mjlab_microduck/robot/microduck/scene.xml"
@@ -33,10 +33,21 @@ COLORS = {
     "glasses": (0.25, 0.55, 0.95, 1),
     "wallet": (0.55, 0.35, 0.20, 1),
 }
+FURNITURE_COLORS = {
+    "sofa": (0.35, 0.50, 0.58, 1),
+    "bed": (0.72, 0.62, 0.70, 1),
+    "bookshelf": (0.48, 0.33, 0.22, 1),
+    "table": (0.74, 0.56, 0.36, 1),
+}
+SENSOR_ZONES = 8  # the distance sensor measures 8 x 8 directions
+SENSOR_VIEW = math.radians(45)
+SENSOR_RANGE = 1.0  # meters; a real one is unreliable beyond this
+SENSOR_NOISE = 0.025  # typical error, as a share of the distance
+ROOM_GROUP = np.array([1, 0, 0, 0, 0, 0], np.uint8)  # the sensor ignores the duck itself, in groups 2 and 3
 ITEM_HALF_SIZE = (0.03, 0.03, 0.02)
 
 
-def _build(places: list[Place]):
+def _build(memory: Memory):
     motor = load_model(motor_name="xl330", model="m6")
     motor.actuator.kp = 200.0
     motor.actuator.vin = 7.4
@@ -68,11 +79,18 @@ def _build(places: list[Place]):
             name=f"wall_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=(x, y, 0.1), size=(sx, sy, 0.1),
             rgba=(0.62, 0.60, 0.56, 1),
         )
-    for i, place in enumerate(places):
+    for i, place in enumerate(memory.all()):
         spec.worldbody.add_geom(
             name=f"item_{i}", type=mujoco.mjtGeom.mjGEOM_BOX,
             pos=(place.x, place.y, ITEM_HALF_SIZE[2]), size=ITEM_HALF_SIZE,
             rgba=COLORS.get(place.item, (0.6, 0.6, 0.6, 1)),
+        )
+    for i, piece in enumerate(memory.furniture):
+        spec.worldbody.add_geom(
+            name=f"furniture_{i}", type=mujoco.mjtGeom.mjGEOM_BOX,
+            pos=(piece.x, piece.y, piece.height / 2),
+            size=(piece.width / 2, piece.depth / 2, piece.height / 2),
+            rgba=FURNITURE_COLORS.get(piece.name, (0.5, 0.5, 0.5, 1)),
         )
     floor = spec.texture("groundplane")
     floor.rgb1, floor.rgb2, floor.markrgb = (0.50, 0.44, 0.36), (0.46, 0.40, 0.33), (0.40, 0.35, 0.28)
@@ -88,8 +106,8 @@ def _build(places: list[Place]):
 
 
 class Simulator:
-    def __init__(self, places: list[Place], x: float = 0.0, y: float = 0.0, heading: float = 0.0):
-        self.model, self.data, self._motors = _build(places)
+    def __init__(self, memory: Memory, x: float = 0.0, y: float = 0.0, heading: float = 0.0):
+        self.model, self.data, self._motors = _build(memory)
         self._policy = ort.InferenceSession(str(WALK_POLICY), _one_thread())
         self._input = self._policy.get_inputs()[0].name
         meta = self._policy.get_modelmeta().custom_metadata_map
@@ -104,6 +122,12 @@ class Simulator:
         self._duck_geoms = {
             g for g in range(self.model.ngeom) if self.model.body_rootid[self.model.geom_bodyid[g]] != 0
         }
+        self._sensor = self.model.site("tof").id
+        steps = (np.arange(SENSOR_ZONES) + 0.5) / SENSOR_ZONES - 0.5
+        up, left = np.meshgrid(-np.tan(steps * SENSOR_VIEW), -np.tan(steps * SENSOR_VIEW), indexing="ij")
+        rays = np.stack([np.ones_like(up), left, up], axis=-1)
+        self._rays = rays / np.linalg.norm(rays, axis=-1, keepdims=True)
+        self._noise = np.random.default_rng(0)
         self._last_action = np.zeros(14, np.float32)
         self.touched: set[str] = set()
 
@@ -128,6 +152,26 @@ class Simulator:
     def uprightness(self) -> float:
         """1 is upright, 0 is lying on its side."""
         return float(self.data.xmat[self._trunk].reshape(3, 3)[2, 2])
+
+    def scan(self) -> np.ndarray:
+        """Read the distance sensor in the duck's head.
+
+        Returns 8 rows (top to bottom) of 8 points (left to right), each as meters forward of the
+        duck, meters to its left, and height above the floor. NaN means nothing within range.
+        """
+        origin = self.data.site_xpos[self._sensor]
+        points = np.full((SENSOR_ZONES, SENSOR_ZONES, 3), np.nan)
+        x, y, heading = self.pose
+        c, s = math.cos(heading), math.sin(heading)
+        hit = np.zeros(1, np.int32)
+        for zone in np.ndindex(SENSOR_ZONES, SENSOR_ZONES):
+            ray = self.data.site_xmat[self._sensor].reshape(3, 3) @ self._rays[zone]
+            distance = mujoco.mj_ray(self.model, self.data, origin, ray, ROOM_GROUP, 1, -1, hit)
+            distance *= 1 + SENSOR_NOISE * self._noise.standard_normal()
+            if 0 < distance <= SENSOR_RANGE:
+                dx, dy, height = origin + distance * ray - (x, y, 0)
+                points[zone] = dx * c + dy * s, dy * c - dx * s, height
+        return points
 
     def step(self, forward: float, turn: float) -> None:
         """Run the duck for 0.02 seconds with this command."""

@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from duck_finder.finder import go_to
+from duck_finder.localize import Localizer
 from duck_finder.memory import Memory
 from duck_finder.simulator import DECISION_SECONDS, Simulator
 from duck_finder.understand import find_items
@@ -22,13 +23,15 @@ CLOSEUP = (316, 220)  # close-up view at the bottom left
 FPS = 25
 SPEED = 2  # playback speed
 QUESTIONS = ["Where are the scissors?", "Where are my keys?"]
-START = (-0.5, -0.4, 2.5)
+START = (0.0, -0.7, 1.57)
+POSITION_ERROR = 0.05  # meters
 memory = Memory.load(Path(__file__).parent / "data/room.json")
 
 
 def record() -> list[dict]:
     """Run the simulation first, saving what each video frame needs."""
-    sim = Simulator(memory.all(), *START)
+    sim = Simulator(memory, *START)
+    localizer = Localizer(sim.pose, POSITION_ERROR)
     frames = []
     every = round(SPEED / FPS / DECISION_SECONDS)
     for question in QUESTIONS:
@@ -46,7 +49,7 @@ def record() -> list[dict]:
                                "seconds": s.time - start, "state": "walking"})
             count += 1
 
-        trip = go_to(sim, place, [p for p in memory.all() if p != place], on_step=save)
+        trip = go_to(sim, place, memory, localizer, on_step=save)
         end = {"qpos": sim.data.qpos.copy(), "distance": trip.distance, "seconds": trip.seconds}
         frames += [{**base, **end, "state": "arrived" if trip.arrived else "could not get there"}] * int(FPS * 1.6)
         print(question, trip)
@@ -54,7 +57,7 @@ def record() -> list[dict]:
 
 
 def render(frames: list[dict]) -> list[np.ndarray]:
-    sim = Simulator(memory.all())
+    sim = Simulator(memory)
     renderer = mujoco.Renderer(sim.model, HEIGHT, VIEW)
     renderer.scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = 0
     camera = mujoco.MjvCamera()
@@ -82,6 +85,10 @@ def render(frames: list[dict]) -> list[np.ndarray]:
         image.paste(closeup, (32, 438))
         draw = ImageDraw.Draw(image)
         gl = renderer.scene.camera[0]
+        for piece in memory.furniture:
+            u, v = _project(gl, (piece.x, piece.y, piece.height))
+            draw.text((PANEL + u, v), piece.name, font=small, anchor="mm", fill=(255, 255, 255),
+                      stroke_width=2, stroke_fill=(60, 50, 40))
         for p in memory.all():
             u, v = _project(gl, (p.x, p.y, 0.1))
             chosen = p.item == f["item"]

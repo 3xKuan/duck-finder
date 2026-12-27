@@ -17,7 +17,8 @@ from typing import Callable
 import mujoco.viewer
 
 from duck_finder import sound
-from duck_finder.finder import start_trip
+from duck_finder.finder import Walk
+from duck_finder.localize import Localizer
 from duck_finder.memory import Memory
 from duck_finder.simulator import DECISION_SECONDS, Simulator
 from duck_finder.understand import find_items
@@ -26,7 +27,9 @@ RIGHT, LEFT, DOWN, UP = 262, 263, 264, 265  # GLFW key codes
 WALK_SPEED = 0.3  # m/s; the walking policy stands still below about 0.3
 TURN_SPEED = 1.0  # rad/s, when turning on the spot
 STEER_SPEED = 0.5  # rad/s, when turning while walking
-GIVE_UP_SECONDS = 90
+START = (0.0, -0.7, 1.57)  # x, y, heading
+POSITION_ERROR = 0.05  # meters; how wrong the duck is about where it is
+GIVE_UP_SECONDS = 120
 PAUSE_SECONDS = 2  # how long to stand at each item before going on to the next
 
 HELP = """
@@ -67,8 +70,9 @@ class Game:
 
     def __init__(self, sim: Simulator, memory: Memory, on_arrive: Callable[[], None] = lambda: None):
         self.sim, self.memory, self.on_arrive = sim, memory, on_arrive
+        self.localizer = Localizer(sim.pose, POSITION_ERROR)
         self.driver = Driver()
-        self.navigator = None  # set while the duck is walking to an item
+        self.walk = None  # set while the duck is walking to an item
         self.stops = []  # places still to visit, starting with the current one
         self.started = 0.0
 
@@ -92,36 +96,39 @@ class Game:
 
     def stop(self) -> None:
         self.driver.press(DOWN)
-        self.navigator, self.stops = None, []
+        self.walk, self.stops = None, []
 
     def step(self) -> str | None:
         """Move the duck on by 0.02 seconds. Returns a message when it reaches an item."""
         if not self.stops:
-            self.sim.step(*self.driver.command())
+            self._move(*self.driver.command())
             return None
-        if not self.navigator:  # standing at an item, with more to visit
-            self.sim.step(0.0, 0.0)
+        if not self.walk:  # standing at an item, with more to visit
+            self._move(0.0, 0.0)
             if self.sim.time - self.started >= PAUSE_SECONDS:
                 self._set_off()
             return None
 
-        self.sim.step(*self.navigator.command(*self.sim.pose))
+        self.walk.step()
         seconds = self.sim.time - self.started
-        if not self.navigator.arrived and seconds <= GIVE_UP_SECONDS:
+        if not self.walk.arrived and seconds <= GIVE_UP_SECONDS:
             return None
         place = self.stops.pop(0)
-        if self.navigator.arrived:
+        if self.walk.arrived:
             self.on_arrive()
             message = f"Here we are: {place.item}! That took {seconds:.0f} seconds."
         else:
             message = f"I couldn't get to this one: {place.item}."
-        self.navigator, self.started = None, self.sim.time
+        self.walk, self.started = None, self.sim.time
         return message + (f" Next: {self.stops[0].item}." if self.stops else "")
 
     def _set_off(self) -> None:
-        target = self.stops[0]
-        self.navigator = start_trip(self.sim, target, [p for p in self.memory.all() if p != target])
+        self.walk = Walk(self.sim, self.localizer, self.stops[0], self.memory)
         self.started = self.sim.time
+
+    def _move(self, forward: float, turn: float) -> None:
+        self.sim.step(forward, turn)
+        self.localizer.update(self.sim.pose, DECISION_SECONDS)
 
 
 def read_questions(questions: queue.Queue) -> None:
@@ -138,7 +145,7 @@ def say(message: str | None) -> None:
 
 def main() -> None:
     memory = Memory.load(Path(__file__).parent / "data/room.json")
-    game = Game(Simulator(memory.all()), memory, on_arrive=sound.play)
+    game = Game(Simulator(memory, *START), memory, on_arrive=sound.play)
     questions, keys = queue.Queue(), queue.Queue()
 
     print(HELP)
