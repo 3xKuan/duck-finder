@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from drive import DOWN, LEFT, RIGHT, UP, Driver
 from duck_finder.memory import Memory
 from duck_finder.navigate import Navigator, angle_difference, distance_to_segment, plan_path
 from duck_finder.understand import find_item
+from play import DOWN, LEFT, RIGHT, UP, Driver
 
 ROOM = Path(__file__).parent.parent / "data/room.json"
 
@@ -61,6 +61,13 @@ def test_path_avoids_item_in_the_way():
     path = [start, *plan_path(start, target, [item], 1.35, 0.2)]
     assert path[-1] == target and len(path) > 2
     assert all(distance_to_segment(item, a, b) >= 0.2 for a, b in zip(path, path[1:]))
+
+
+def test_path_backs_away_from_an_item_beside_the_start():
+    start, target, item = (0, 0), (1, 0), (0.12, 0.0)
+    path = [start, *plan_path(start, target, [item], 1.35, 0.2)]
+    assert len(path) > 2
+    assert distance_to_segment(item, path[0], path[1]) >= 0.11
 
 
 def test_driving_keys():

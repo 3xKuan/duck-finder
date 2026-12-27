@@ -22,6 +22,18 @@ class Trip:
     touched: list[str]
 
 
+def start_trip(
+    sim: Simulator, target: Place, others: list[Place], settings: Settings | None = None
+) -> Navigator:
+    """Plan a route from where the duck is to the target, around the other remembered items."""
+    settings = settings or Settings()
+    route = plan_path(
+        sim.pose[:2], (target.x, target.y), [(p.x, p.y) for p in others],
+        ROOM_SIZE / 2 - WALL_MARGIN, settings.clearance,
+    )
+    return Navigator(route, settings)
+
+
 def go_to(
     sim: Simulator,
     target: Place,
@@ -30,13 +42,8 @@ def go_to(
     timeout: float = 90.0,
     on_step: Callable[[Simulator], None] | None = None,
 ) -> Trip:
-    """Walk up to the target, going around the other remembered items."""
-    settings = settings or Settings()
-    route = plan_path(
-        sim.pose[:2], (target.x, target.y), [(p.x, p.y) for p in others],
-        ROOM_SIZE / 2 - WALL_MARGIN, settings.clearance,
-    )
-    navigator = Navigator(route, settings)
+    """Walk up to the target and report how the trip went."""
+    navigator = start_trip(sim, target, others, settings)
     fell = False
     start = sim.time
     stopped_at = None

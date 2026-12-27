@@ -28,19 +28,15 @@ ln -sf "$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')/lib/libpytho
 
 ## Use
 
-On a Mac, replace `python` with `mjpython` in the two commands below.
-
-**Ask the duck.** Type "Where are the scissors?" or "I can't find my keys" in the terminal, and the duck walks there in the window. It also understands questions in Chinese.
-
 ```bash
-uv run python ask.py
+uv run python play.py                # on a Mac: uv run mjpython play.py
 ```
 
-**Drive it yourself.** Click the window, then press an arrow key once: Up to walk, Left or Right to turn, Down to stop. The duck keeps going until you press another key.
+**Ask the duck.** Type "Where are the scissors?" or "I can't find my keys" in the terminal, and the duck walks there from wherever it is. It also understands questions in Chinese.
 
-```bash
-uv run python drive.py
-```
+**Drive it yourself.** Click the window, then press an arrow key once: Up to walk, Left or Right to turn, Down to stop. The duck keeps going until you press another key. You can take over at any time, even while it is on its way to an item.
+
+To quit, press Enter on an empty line or close the window.
 
 - To change the items or where they are, edit `data/room.json`.
 - To teach it new words, edit `data/vocabulary.json`.

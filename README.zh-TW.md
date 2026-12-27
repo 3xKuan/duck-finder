@@ -28,19 +28,15 @@ ln -sf "$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')/lib/libpytho
 
 ## 使用
 
-Mac 請把下面兩個指令的 `python` 換成 `mjpython`。
-
-**問鴨子。** 在終端機輸入「剪刀在哪？」或「我的皮夾咧」，鴨子就會在視窗裡走過去。中文和英文都聽得懂，但回答是英文。
-
 ```bash
-uv run python ask.py
+uv run python play.py                # Mac 請用 uv run mjpython play.py
 ```
 
-**自己操控。** 先點一下視窗，再按一下方向鍵：上是前進，左右是轉彎，下是停止。鴨子會持續動作，直到你按下別的鍵。
+**問鴨子。** 在終端機輸入「剪刀在哪？」或「我的皮夾咧」，鴨子就會從當下的位置走過去。中文和英文都聽得懂，但回答是英文。
 
-```bash
-uv run python drive.py
-```
+**自己操控。** 先點一下視窗，再按一下方向鍵：上是前進，左右是轉彎，下是停止。鴨子會持續動作，直到你按下別的鍵。牠正在走向某樣東西時，你也可以隨時接手。
+
+想離開時，在空白行按 Enter，或直接關掉視窗。
 
 - 想改物品或位置，編輯 `data/room.json`。
 - 想教牠新的說法，編輯 `data/vocabulary.json`。

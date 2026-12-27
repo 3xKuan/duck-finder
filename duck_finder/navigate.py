@@ -44,8 +44,10 @@ def plan_path(start: Point, target: Point, obstacles: list[Point], limit: float,
 
     Places 8 candidate points around each item and joins them with Dijkstra's algorithm.
     limit is the distance from the room's center to the edge of the walkable area.
+    If the duck starts right next to an item, it only has to avoid getting any closer.
     If there is no clear route, the duck heads straight for the target.
     """
+    from_start = [min(clearance, 0.99 * math.dist(start, o)) for o in obstacles]
     ring = clearance * 1.3
     points = [start, target]
     for ox, oy in obstacles:
@@ -72,7 +74,8 @@ def plan_path(start: Point, target: Point, obstacles: list[Point], limit: float,
             new_cost = cost + math.dist(points[i], p)
             if j in done or new_cost >= best.get(j, math.inf):
                 continue
-            if all(distance_to_segment(o, points[i], p) >= clearance for o in obstacles):
+            margins = from_start if i == 0 else [clearance] * len(obstacles)
+            if all(distance_to_segment(o, points[i], p) >= m for o, m in zip(obstacles, margins)):
                 best[j], previous[j] = new_cost, i
                 heapq.heappush(queue, (new_cost, j))
     return [target]
