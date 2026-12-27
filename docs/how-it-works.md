@@ -4,17 +4,19 @@
 
 The program looks for words it knows. "Scissors" and "shears" both mean the scissors. It first removes phrases that only look like an item, such as "key ring" or "glasses case". If you name several things, the duck visits them in the order you said them.
 
+Sentences such as "my passport is by the sofa" match one of a few patterns: an item, a word like "by", and a place. The item can be anything, because it is simply whatever comes before "is". Questions are ruled out first, so "is my passport by the sofa?" doesn't teach anything.
+
 **Try it:** add your own words under `aliases` in `data/vocabulary.json`.
 
 ## 2. Remember: `duck_finder/memory.py`
 
-The memory is the list in `data/room.json`. Each item has a name, a place and coordinates in meters, with (0, 0) at the center of the room. This step needs no training.
+The memory is a list. Each item has a name and coordinates in meters, with (0, 0) at the center of the room. The list also holds the furniture: where the middle of each piece is, and its width, depth and height. This step needs no training.
 
-**Try it:** change the scissors' `x` to `0.3` and ask again.
+If you say "by the sofa", the duck doesn't know the coordinates. It notes down the sofa and a free spot beside it to start looking from. When you confirm that it has found the item, it replaces that with the exact place.
 
-The list also holds the furniture: where the middle of each piece is, and its width, depth and height.
+The simulator keeps two lists: where things really are, and what the duck remembers. The duck only ever sees its own. Both start out as `data/room.json` and are saved in `data/my_room.json`.
 
-**Try it:** move the table by changing its `x` and `y`. Don't leave the duck standing inside it: it starts at (0, -0.7).
+**Try it:** type `my passport is by the sofa`, ask for it, and compare the two lists in `data/my_room.json`.
 
 ## 3. Locate: `duck_finder/localize.py`
 
@@ -91,6 +93,6 @@ The walking policy never changed, only what it was told to do.
 ## Not done yet
 
 1. Using the camera to tell items apart, so that the duck has to ask less
-2. Things kept inside drawers and boxes, where the sensor can't see them
+2. Learning new furniture and rooms
 3. Coping when the position is missing altogether, as it often is on a real duck
 4. Asking by voice
