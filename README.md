@@ -32,7 +32,7 @@ ln -sf "$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')/lib/libpytho
 uv run python play.py                # on a Mac: uv run mjpython play.py
 ```
 
-**Ask the duck.** Type "Where are the scissors?" or "I can't find my keys" in the terminal, and the duck walks there from wherever it is. Ask for several things, such as "wallet and keys", and it visits them in that order. It also understands questions in Chinese.
+**Ask the duck.** Type "Where are the scissors?" or "I can't find my keys" in the terminal, and the duck walks there from wherever it is. Ask for several things, such as "wallet and keys", and it visits them in that order. It quacks each time it reaches one. It also understands questions in Chinese.
 
 **Drive it yourself.** Click the window, then press an arrow key once: Up to walk, Left or Right to turn, Down to stop. The duck keeps going until you press another key. You can take over at any time, even while it is on its way to an item.
 

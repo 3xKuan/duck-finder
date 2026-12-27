@@ -12,9 +12,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 import mujoco.viewer
 
+from duck_finder import sound
 from duck_finder.finder import start_trip
 from duck_finder.memory import Memory
 from duck_finder.simulator import DECISION_SECONDS, Simulator
@@ -30,6 +32,7 @@ PAUSE_SECONDS = 2  # how long to stand at each item before going on to the next
 HELP = """
 Ask:    type a question here, such as "Where are the scissors?"
         Name several things and the duck visits them in that order
+        It quacks each time it reaches one
 Drive:  click the simulator window, then press an arrow key once
         Up = walk, Left/Right = turn, Down = stop
         This also takes over while the duck is on its way somewhere.
@@ -62,8 +65,8 @@ class Driver:
 class Game:
     """Decides, 50 times a second, whether the duck follows a route or the arrow keys."""
 
-    def __init__(self, sim: Simulator, memory: Memory):
-        self.sim, self.memory = sim, memory
+    def __init__(self, sim: Simulator, memory: Memory, on_arrive: Callable[[], None] = lambda: None):
+        self.sim, self.memory, self.on_arrive = sim, memory, on_arrive
         self.driver = Driver()
         self.navigator = None  # set while the duck is walking to an item
         self.stops = []  # places still to visit, starting with the current one
@@ -108,6 +111,7 @@ class Game:
             return None
         place = self.stops.pop(0)
         if self.navigator.arrived:
+            self.on_arrive()
             message = f"Here we are: {place.item}! That took {seconds:.0f} seconds."
         else:
             message = f"I couldn't get to this one: {place.item}."
@@ -134,7 +138,7 @@ def say(message: str | None) -> None:
 
 def main() -> None:
     memory = Memory.load(Path(__file__).parent / "data/room.json")
-    game = Game(Simulator(memory.all()), memory)
+    game = Game(Simulator(memory.all()), memory, on_arrive=sound.play)
     questions, keys = queue.Queue(), queue.Queue()
 
     print(HELP)

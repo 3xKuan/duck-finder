@@ -3,8 +3,10 @@
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from duck_finder import sound
 from duck_finder.memory import Memory
 from duck_finder.navigate import Navigator, angle_difference, distance_to_segment, plan_path
 from duck_finder.understand import find_items
@@ -81,3 +83,9 @@ def test_driving_keys():
     assert driver.command() == (0.3, -0.5)  # curves while walking
     driver.press(DOWN)
     assert driver.command() == (0, 0)
+
+
+def test_quack_is_short_and_not_clipped():
+    samples = sound.quack()
+    assert 0.3 < len(samples) / sound.SAMPLE_RATE < 1
+    assert 0.3 < np.abs(samples).max() < 1
