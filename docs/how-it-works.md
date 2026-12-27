@@ -12,9 +12,29 @@ The memory is the list in `data/room.json`. Each item has a name, a place and co
 
 **Try it:** change the scissors' `x` to `0.3` and ask again.
 
-## 3. Navigate: `duck_finder/navigate.py`
+The list also holds the furniture: where the middle of each piece is, and its width, depth and height.
 
-First it plans a route. If the straight line would step on another item, it places 8 candidate points around each item and finds the shortest way through them.
+**Try it:** move the table by changing its `x` and `y`. Don't leave the duck standing inside it: it starts at (0, -0.7).
+
+## 3. Locate: `duck_finder/localize.py` and `duck_finder/sensor.py`
+
+A real duck never knows exactly where it is. Pollen Robotics [measured this](https://pollen-robotics.com/microduck/blog/microduck-slam/): their mapping software was typically 3 to 5 cm off, and 15 cm at worst. So the simulated duck isn't told its true position either. It has three imperfect sources:
+
+| Source | How it is wrong here |
+|---|---|
+| Position on the map | Always off by a set amount, such as 5 cm, in a direction that slowly wanders. The heading is 3° off. |
+| Counting its own steps (odometry) | Drifts by 2.4 cm for each meter walked, and is 2° off in heading |
+| Distance sensor in its head | Each reading is off by about 2.5%. Sees up to 1 m |
+
+The duck crosses the room using its position on the map. When the sensor sees something small on the floor close to where the item should be, the duck switches to steering by that. Odometry fills in the last 30 cm, where the item is too close and too low for the sensor to see.
+
+The sensor measures only 8 x 8 distances, so it can't tell scissors from keys. It can only say "something small is here". The memory supplies the rest.
+
+**Try it:** set `POSITION_ERROR` in `play.py` to `0.15`. The duck still finds things. Then set `use_sensor` in `duck_finder/navigate.py` to `False` and compare.
+
+## 4. Navigate: `duck_finder/navigate.py`
+
+First it plans a route. If the straight line would pass too close to furniture or another item, it places candidate points around the corners of everything in the room and finds the shortest way through them. It tries to keep 32 cm away from things, and accepts 26 or 20 cm when the room is too tight for that.
 
 Then, 50 times a second, it decides what to do:
 
@@ -22,9 +42,9 @@ Then, 50 times a second, it decides what to do:
 - Roughly on course: walk forward and correct the heading on the way.
 - Within 22 cm of the target: stop.
 
-**Try it:** set `clearance` to `0` and see whether the duck trips.
+**Try it:** set `clearances` to `(0.0,)` and see whether the duck trips.
 
-## 4. Walk: `duck_finder/simulator.py`
+## 5. Walk: `duck_finder/simulator.py`
 
 The previous step only says "walk forward" or "turn left". A policy trained by Pollen Robotics with reinforcement learning works out how to move the 14 joints. Every 0.02 seconds it reads 61 numbers (body tilt, joint angles, its last action, the command and so on) and outputs a target angle for each joint.
 
@@ -32,12 +52,19 @@ This policy stands still when told to walk slower than about 0.3 m/s, so the duc
 
 ## Why does it fail?
 
-The first version walked straight at the target. In 200 development trips it touched another item in 24, fell 11 times and failed to arrive 4 times. Every fall was on a trip where it had touched something.
+**Tripping over things.** The first version walked straight at the target in a room without furniture. In 200 development trips it touched another item in 24, fell 11 times and failed to arrive 4 times. Every fall was on a trip where it had touched something. With route planning added, the same 200 trips had no contact and no falls.
 
-With route planning added, the same 200 trips had no contact and no falls. The walking policy did not change at all, only the route it was given.
+**Not knowing where it is.** With furniture and position errors added, that version still managed 100 of 100 development trips when it was 5 cm off, but only 79 at 10 cm and 67 at 15 cm. Two changes fixed this:
+
+- Keeping further away from things, which stopped it from brushing against them.
+- Using the distance sensor. A duck that is 15 cm off can stop anywhere from 15 cm too early to 15 cm too late. The gap between "too far away to count" and "bumped into it" is narrower than that, so no stopping distance works. It has to look.
+
+**Seeing things that aren't there.** One of the 400 trips in the final test failed: trip 81 at 15 cm, which stopped 43 cm from the wallet. Sensor noise made the bare floor look like a small item three times, and three sightings are enough for the duck to believe it. It is left unfixed here, because changing the code after the final test would make the result meaningless. Asking for sightings that agree with each other would be a good first improvement.
+
+The walking policy never changed, only what it was told to do.
 
 ## Not done yet
 
-1. Position errors and furniture
-2. Using the camera to check that an item is still there, and updating the memory if it isn't
+1. Searching for an item that has been moved, and updating the memory
+2. Using the camera to tell items apart
 3. Asking by voice

@@ -2,7 +2,7 @@
 
 English | [繁體中文](README.zh-TW.md)
 
-Ask the duck "Where are the scissors?" and it remembers where they are, then walks over to show you.
+Ask the duck "Where are the scissors?" and it remembers where they are, then walks around the furniture to show you.
 
 ![Simulation of the duck walking to the scissors, at 2x speed](docs/demo.gif)
 
@@ -38,32 +38,36 @@ uv run python play.py                # on a Mac: uv run mjpython play.py
 
 To quit, press Enter on an empty line or close the window.
 
-- To change the items or where they are, edit `data/room.json`.
+- To change the items, the furniture or where they are, edit `data/room.json`.
+- To make the duck more or less sure of where it is, change `POSITION_ERROR` in `play.py`. It starts at 5 cm.
 - To teach it new words, edit `data/vocabulary.json`.
 
 ## Test results
 
-The pass marks were written in [`evaluation/criteria.json`](evaluation/criteria.json) before the final test. Every trip uses random item positions, a random start and a random heading, all different from the ones used during development.
+The pass marks were written in [`evaluation/criteria.json`](evaluation/criteria.json) before the final test. The duck walks 100 trips, each in a room with random furniture, item positions, start and heading, all different from the ones used during development. The same 100 trips are repeated with the duck wrong about its own position by 0, 5, 10 and 15 cm. On a real Microduck, Pollen Robotics [measured](https://pollen-robotics.com/microduck/blog/microduck-slam/) typical errors of 3 to 5 cm, and 15 cm at worst.
 
-| What is tested | Pass mark | Result |
-|---|---|---|
-| Understands the question | at least 95% | 100 of 100 (53 English, 47 Chinese) |
-| Stops within 30 cm of the item | at least 80 of 100 trips | 100 of 100 |
-| Falls | fewer than 5 | 0 |
+| What is tested | Pass mark | 0 cm | 5 cm | 10 cm | 15 cm |
+|---|---|---|---|---|---|
+| Stops within 30 cm of the item | at least 80 of 100, and at most 10 fewer than at 0 cm | 100 | 100 | 100 | 99 |
+| Falls | fewer than 5 | 0 | 0 | 0 | 0 |
+| Touches nothing on the way | at least 90 of 100 | 100 | 100 | 100 | 100 |
+| *For comparison: stops within 30 cm without the distance sensor* | | 100 | 100 | 77 | 62 |
 
-The median trip took 16 seconds and the longest 42 seconds. Every trip is listed in [`evaluation/results/trips.csv`](evaluation/results/trips.csv).
+It also understood 100 of 100 questions (53 English, 47 Chinese; the pass mark is 95%). The median trip took 18 to 19 seconds and the longest 55 seconds. Every trip is listed in [`evaluation/results/trips.csv`](evaluation/results/trips.csv).
 
 ```bash
-uv run python -m evaluation.run      # repeat the final test, about 20 seconds on 4 cores
+uv run python -m evaluation.run      # repeat the final test, about 3 minutes on 4 cores
 uv run python -m pytest              # check the logic, no downloads needed
 ```
 
 ### What these results do not show
 
-- The duck is given its own **exact position** and the exact position of every item. A real duck's position estimate has errors and is often missing.
-- The room has only walls and 5 small blocks. There is **no furniture**, and the floor is perfectly flat.
+- Items are assumed to be **where the memory says**. If one is moved, the duck won't search for it.
+- The duck **can't tell items apart**. Its distance sensor sees that something small is on the floor, but not what it is, and it does not use its camera.
+- The position error has a fixed size. A real duck's position is also often **missing altogether**, which isn't simulated.
+- The map of the furniture is exact, the furniture is plain boxes that never move, and the floor is perfectly flat.
+- The distance sensor is simplified: one reading per direction with random noise, and no trouble with dark, shiny or thin things.
 - The questions and the rules that read them were written by the same author. Other people's wording may not be understood.
-- The items are colored blocks, and the duck **does not use its camera**. If something is moved, it won't know.
 
 ## How it works
 

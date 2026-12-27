@@ -1,20 +1,72 @@
 {
   "seed": 2026,
+  "distance_sensor": true,
   "questions": 100,
   "questions_correct": 100,
   "wrong_questions": [],
-  "trips": 100,
-  "trips_successful": 100,
-  "falls": 0,
-  "median_seconds": 15.96,
-  "slowest_seconds": 41.72,
-  "median_final_distance_m": 0.224,
-  "trips_touching_target": 0,
-  "trips_touching_other_items": 0,
-  "trips_touching_walls": 0,
+  "results": [
+    {
+      "position_error_m": 0.0,
+      "trips": 100,
+      "successful": 100,
+      "falls": 0,
+      "without_contact": 100,
+      "touched_furniture": 0,
+      "touched_wall": 0,
+      "touched_target": 0,
+      "touched_other_item": 0,
+      "median_seconds": 18.82,
+      "slowest_seconds": 52.1,
+      "median_final_distance_m": 0.218
+    },
+    {
+      "position_error_m": 0.05,
+      "trips": 100,
+      "successful": 100,
+      "falls": 0,
+      "without_contact": 100,
+      "touched_furniture": 0,
+      "touched_wall": 0,
+      "touched_target": 0,
+      "touched_other_item": 0,
+      "median_seconds": 18.12,
+      "slowest_seconds": 53.2,
+      "median_final_distance_m": 0.218
+    },
+    {
+      "position_error_m": 0.1,
+      "trips": 100,
+      "successful": 100,
+      "falls": 0,
+      "without_contact": 100,
+      "touched_furniture": 0,
+      "touched_wall": 0,
+      "touched_target": 0,
+      "touched_other_item": 0,
+      "median_seconds": 18.46,
+      "slowest_seconds": 53.92,
+      "median_final_distance_m": 0.218
+    },
+    {
+      "position_error_m": 0.15,
+      "trips": 100,
+      "successful": 99,
+      "falls": 0,
+      "without_contact": 100,
+      "touched_furniture": 0,
+      "touched_wall": 0,
+      "touched_target": 0,
+      "touched_other_item": 0,
+      "median_seconds": 18.76,
+      "slowest_seconds": 54.68,
+      "median_final_distance_m": 0.22
+    }
+  ],
   "passed": {
     "questions": true,
-    "trips": true,
-    "falls": true
+    "successful": true,
+    "lost_to_error": true,
+    "falls": true,
+    "without_contact": true
   }
 }
