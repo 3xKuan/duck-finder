@@ -1,4 +1,4 @@
-"""Understand: work out which item a sentence is asking for.
+"""Understand: work out which items a sentence is asking for.
 
 This first version uses rules, not an AI model. The words it knows, in English
 and Chinese, are in data/vocabulary.json.
@@ -21,13 +21,14 @@ def _pattern(word: str) -> str:
     return rf"\b{re.escape(word)}\b" if word.isascii() else re.escape(word)
 
 
-def find_item(sentence: str) -> str | None:
-    """Return the item's standard name, or None if it is unknown or unclear."""
+def find_items(sentence: str) -> list[str]:
+    """Return the items a sentence mentions, in order. The list is empty if it mentions none."""
     text = sentence.lower()
     for phrase in LOOKALIKES:
         text = re.sub(_pattern(phrase), " ", text)
-    items = {
-        item for item, aliases in ALIASES.items() if any(re.search(_pattern(a), text) for a in aliases)
-    }
-    # Don't guess when asked about two things at once
-    return items.pop() if len(items) == 1 else None
+    first_mention = {}
+    for item, aliases in ALIASES.items():
+        positions = [m.start() for a in aliases if (m := re.search(_pattern(a), text))]
+        if positions:
+            first_mention[item] = min(positions)
+    return sorted(first_mention, key=first_mention.get)

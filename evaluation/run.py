@@ -19,7 +19,7 @@ import numpy as np
 from duck_finder.finder import go_to
 from duck_finder.memory import Place
 from duck_finder.simulator import ROOM_SIZE, Simulator
-from duck_finder.understand import ALIASES, find_item
+from duck_finder.understand import ALIASES, find_items
 
 HERE = Path(__file__).parent
 FINAL_SEED = 2026  # for the final test only; use another seed while tuning the code
@@ -75,7 +75,7 @@ def main() -> None:
     by_language = json.loads((HERE / "questions.json").read_text(encoding="utf-8"))
     questions = [pair for pairs in by_language.values() for pair in pairs]
     wrong = [
-        {"question": q, "expected": want, "got": find_item(q)} for q, want in questions if find_item(q) != want
+        {"question": q, "expected": want, "got": find_items(q)} for q, want in questions if find_items(q) != want
     ]
 
     with ProcessPoolExecutor(os.cpu_count()) as pool:

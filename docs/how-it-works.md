@@ -2,7 +2,7 @@
 
 ## 1. Understand: `duck_finder/understand.py`
 
-The program looks for words it knows. "Scissors" and "shears" both mean the scissors. It first removes phrases that only look like an item, such as "key ring" or "glasses case". If you ask about two things at once, it says it doesn't know instead of guessing.
+The program looks for words it knows. "Scissors" and "shears" both mean the scissors. It first removes phrases that only look like an item, such as "key ring" or "glasses case". If you name several things, the duck visits them in the order you said them.
 
 **Try it:** add your own words under `aliases` in `data/vocabulary.json`.
 

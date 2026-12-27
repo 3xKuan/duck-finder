@@ -7,24 +7,24 @@ import pytest
 
 from duck_finder.memory import Memory
 from duck_finder.navigate import Navigator, angle_difference, distance_to_segment, plan_path
-from duck_finder.understand import find_item
+from duck_finder.understand import find_items
 from play import DOWN, LEFT, RIGHT, UP, Driver
 
 ROOM = Path(__file__).parent.parent / "data/room.json"
 
 
-@pytest.mark.parametrize("sentence, item", [
-    ("Where are the scissors?", "scissors"),
-    ("where are my KEYS", "keys"),
-    ("Do monkeys like bananas", None),
-    ("Where are my sunglasses", None),
-    ("Where is my umbrella", None),
-    ("Where are my keys and my wallet", None),
-    ("\u526a\u5200\u5728\u54ea", "scissors"),  # Chinese: where are the scissors
-    ("\u773c\u93e1\u5e03\u5728\u54ea", None),  # Chinese: where is the glasses cloth
+@pytest.mark.parametrize("sentence, items", [
+    ("Where are the scissors?", ["scissors"]),
+    ("where are my KEYS", ["keys"]),
+    ("Do monkeys like bananas", []),
+    ("Where are my sunglasses", []),
+    ("Where is my umbrella", []),
+    ("wallet and keys", ["wallet", "keys"]),
+    ("\u526a\u5200\u5728\u54ea", ["scissors"]),  # Chinese: where are the scissors
+    ("\u773c\u93e1\u5e03\u5728\u54ea", []),  # Chinese: where is the glasses cloth
 ])
-def test_find_item(sentence, item):
-    assert find_item(sentence) == item
+def test_find_items(sentence, items):
+    assert find_items(sentence) == items
 
 
 def test_memory():

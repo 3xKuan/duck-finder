@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from duck_finder.finder import go_to
 from duck_finder.memory import Memory
 from duck_finder.simulator import DECISION_SECONDS, Simulator
-from duck_finder.understand import find_item
+from duck_finder.understand import find_items
 
 WIDTH, HEIGHT, PANEL = 1280, 720, 380
 VIEW = WIDTH - PANEL
@@ -32,7 +32,7 @@ def record() -> list[dict]:
     frames = []
     every = round(SPEED / FPS / DECISION_SECONDS)
     for question in QUESTIONS:
-        place = memory.recall(find_item(question))
+        place = memory.recall(find_items(question)[0])
         base = {"question": question, "item": place.item, "where": place.where}
         distance = lambda: math.dist(sim.pose[:2], (place.x, place.y))
         still = {"qpos": sim.data.qpos.copy(), "distance": distance(), "seconds": 0.0}

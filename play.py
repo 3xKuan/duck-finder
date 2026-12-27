@@ -18,16 +18,18 @@ import mujoco.viewer
 from duck_finder.finder import start_trip
 from duck_finder.memory import Memory
 from duck_finder.simulator import DECISION_SECONDS, Simulator
-from duck_finder.understand import find_item
+from duck_finder.understand import find_items
 
 RIGHT, LEFT, DOWN, UP = 262, 263, 264, 265  # GLFW key codes
 WALK_SPEED = 0.3  # m/s; the walking policy stands still below about 0.3
 TURN_SPEED = 1.0  # rad/s, when turning on the spot
 STEER_SPEED = 0.5  # rad/s, when turning while walking
 GIVE_UP_SECONDS = 90
+PAUSE_SECONDS = 2  # how long to stand at each item before going on to the next
 
 HELP = """
 Ask:    type a question here, such as "Where are the scissors?"
+        Name several things and the duck visits them in that order
 Drive:  click the simulator window, then press an arrow key once
         Up = walk, Left/Right = turn, Down = stop
         This also takes over while the duck is on its way somewhere.
@@ -64,41 +66,58 @@ class Game:
         self.sim, self.memory = sim, memory
         self.driver = Driver()
         self.navigator = None  # set while the duck is walking to an item
+        self.stops = []  # places still to visit, starting with the current one
         self.started = 0.0
 
     def ask(self, sentence: str) -> str:
-        item = find_item(sentence)
-        place = self.memory.recall(item) if item else None
-        if place is None:
+        found = [self.memory.recall(item) for item in find_items(sentence)]
+        stops = [place for place in found if place]
+        if not stops:
             return "I don't remember where that is."
-        self.driver.press(DOWN)
-        self.navigator = start_trip(self.sim, place, [p for p in self.memory.all() if p != place])
-        self.started = self.sim.time
-        return f"I remember: {item}, {place.where}. Follow me!"
+        self.stop()
+        self.stops = stops
+        self._set_off()
+        return "I remember: " + "; ".join(f"{p.item}, {p.where}" for p in stops) + ". Follow me!"
 
     def press(self, key: int) -> str | None:
         if key not in (UP, DOWN, LEFT, RIGHT):
             return None
+        was_busy = bool(self.stops)
+        self.stop()
         self.driver.press(key)
-        if self.navigator:
-            self.navigator = None
-            return "OK, you're driving."
-        return None
+        return "OK, you're driving." if was_busy else None
+
+    def stop(self) -> None:
+        self.driver.press(DOWN)
+        self.navigator, self.stops = None, []
 
     def step(self) -> str | None:
-        """Move the duck on by 0.02 seconds. Returns a message when a trip ends."""
-        if not self.navigator:
+        """Move the duck on by 0.02 seconds. Returns a message when it reaches an item."""
+        if not self.stops:
             self.sim.step(*self.driver.command())
             return None
+        if not self.navigator:  # standing at an item, with more to visit
+            self.sim.step(0.0, 0.0)
+            if self.sim.time - self.started >= PAUSE_SECONDS:
+                self._set_off()
+            return None
+
         self.sim.step(*self.navigator.command(*self.sim.pose))
         seconds = self.sim.time - self.started
+        if not self.navigator.arrived and seconds <= GIVE_UP_SECONDS:
+            return None
+        place = self.stops.pop(0)
         if self.navigator.arrived:
-            self.navigator = None
-            return f"Here we are! That took {seconds:.0f} seconds."
-        if seconds > GIVE_UP_SECONDS:
-            self.navigator = None
-            return "I couldn't get there."
-        return None
+            message = f"Here we are: {place.item}! That took {seconds:.0f} seconds."
+        else:
+            message = f"I couldn't get to this one: {place.item}."
+        self.navigator, self.started = None, self.sim.time
+        return message + (f" Next: {self.stops[0].item}." if self.stops else "")
+
+    def _set_off(self) -> None:
+        target = self.stops[0]
+        self.navigator = start_trip(self.sim, target, [p for p in self.memory.all() if p != target])
+        self.started = self.sim.time
 
 
 def read_questions(questions: queue.Queue) -> None:
