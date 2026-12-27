@@ -60,4 +60,4 @@ See [`docs/how-it-works.md`](docs/how-it-works.md).
 
 ## License
 
-The code is under Apache 2.0. The duck's 3D model files, which are downloaded separately, are CC BY-NC-SA 4.0 and **for non-commercial use only**. See [`NOTICE`](NOTICE).
+The code is under Apache 2.0. The duck's 3D model files, which are downloaded separately, are by Pollen Robotics under CC BY-NC-SA 4.0, **for non-commercial use only**. The same applies to the animation above, which shows them. See [`NOTICE`](NOTICE).

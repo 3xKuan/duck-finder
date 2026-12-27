@@ -7,3 +7,8 @@ Copyright 2026 Pollen Robotics, Apache License 2.0
 download_assets.py downloads the files below. They are not included in this project:
 - Microduck walking policy: Pollen Robotics, Apache License 2.0
 - Microduck 3D model files (*.stl): Pollen Robotics, CC BY-NC-SA 4.0, non-commercial use only
+
+docs/demo.gif, and any video made with make_video.py, shows the 3D model files above.
+docs/demo.gif is a rendering of them, shared under CC BY-NC-SA 4.0.
+Credit: Pollen Robotics, https://github.com/pollen-robotics/microduck_rl
+License: https://creativecommons.org/licenses/by-nc-sa/4.0/

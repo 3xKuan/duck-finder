@@ -60,4 +60,4 @@ python -m pytest                 # 檢查程式邏輯，不需要下載模型
 
 ## 授權
 
-程式碼採用 Apache 2.0。另外下載的鴨子 3D 模型檔是 CC BY-NC-SA 4.0，**僅限非商業用途**。詳見 [`NOTICE`](NOTICE)。
+程式碼採用 Apache 2.0。另外下載的鴨子 3D 模型檔由 Pollen Robotics 製作，採用 CC BY-NC-SA 4.0，**僅限非商業用途**；上方的動畫呈現了這些模型，也適用相同授權。詳見 [`NOTICE`](NOTICE)。
