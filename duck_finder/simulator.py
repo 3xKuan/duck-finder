@@ -1,5 +1,7 @@
 """The simulated room and the simulated duck.
 
+The room is what is really there. What the duck remembers is kept apart, in memory.py.
+
 The motor settings and the observation layout are adapted from Pollen Robotics'
 microduck_rl/scripts/infer_policy.py (Apache 2.0).
 The walking policy runs 50 times a second: it reads 61 numbers and outputs
@@ -47,7 +49,7 @@ ROOM_GROUP = np.array([1, 0, 0, 0, 0, 0], np.uint8)  # the sensor ignores the du
 ITEM_HALF_SIZE = (0.03, 0.03, 0.02)
 
 
-def _build(memory: Memory):
+def _build(room: Memory):
     motor = load_model(motor_name="xl330", model="m6")
     motor.actuator.kp = 200.0
     motor.actuator.vin = 7.4
@@ -79,16 +81,17 @@ def _build(memory: Memory):
             name=f"wall_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=(x, y, 0.1), size=(sx, sy, 0.1),
             rgba=(0.62, 0.60, 0.56, 1),
         )
-    for i, place in enumerate(memory.all()):
-        spec.worldbody.add_geom(
-            name=f"item_{i}", type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=(place.x, place.y, ITEM_HALF_SIZE[2]), size=ITEM_HALF_SIZE,
-            rgba=COLORS.get(place.item, (0.6, 0.6, 0.6, 1)),
+    # Items and furniture stand on "mocap" bodies, which stay put but can be moved by the program
+    for i, place in enumerate(room.all()):
+        body = spec.worldbody.add_body(name=f"item_{i}", mocap=True, pos=(place.x, place.y, 0))
+        body.add_geom(
+            name=f"item_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=(0, 0, ITEM_HALF_SIZE[2]),
+            size=ITEM_HALF_SIZE, rgba=COLORS.get(place.item, (0.6, 0.6, 0.6, 1)),
         )
-    for i, piece in enumerate(memory.furniture):
-        spec.worldbody.add_geom(
-            name=f"furniture_{i}", type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=(piece.x, piece.y, piece.height / 2),
+    for i, piece in enumerate(room.furniture):
+        body = spec.worldbody.add_body(name=f"furniture_{i}", mocap=True, pos=(piece.x, piece.y, 0))
+        body.add_geom(
+            name=f"furniture_{i}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=(0, 0, piece.height / 2),
             size=(piece.width / 2, piece.depth / 2, piece.height / 2),
             rgba=FURNITURE_COLORS.get(piece.name, (0.5, 0.5, 0.5, 1)),
         )
@@ -106,8 +109,8 @@ def _build(memory: Memory):
 
 
 class Simulator:
-    def __init__(self, memory: Memory, x: float = 0.0, y: float = 0.0, heading: float = 0.0):
-        self.model, self.data, self._motors = _build(memory)
+    def __init__(self, room: Memory, x: float = 0.0, y: float = 0.0, heading: float = 0.0):
+        self.model, self.data, self._motors = _build(room)
         self._policy = ort.InferenceSession(str(WALK_POLICY), _one_thread())
         self._input = self._policy.get_inputs()[0].name
         meta = self._policy.get_modelmeta().custom_metadata_map
@@ -120,7 +123,8 @@ class Simulator:
         self._gyro = int(self.model.sensor("imu_ang_vel").adr[0])
         self._trunk = self.model.body("trunk_base").id
         self._duck_geoms = {
-            g for g in range(self.model.ngeom) if self.model.body_rootid[self.model.geom_bodyid[g]] != 0
+            g for g in range(self.model.ngeom)
+            if self.model.body_rootid[self.model.geom_bodyid[g]] == self.model.body_rootid[self._trunk]
         }
         self._sensor = self.model.site("tof").id
         steps = (np.arange(SENSOR_ZONES) + 0.5) / SENSOR_ZONES - 0.5
@@ -137,6 +141,11 @@ class Simulator:
         self._motors.reset(self.data.qpos)
         self._motors.q_target[:] = self._rest_pose
         mujoco.mj_forward(self.model, self.data)
+
+    def move(self, thing: str, x: float, y: float) -> None:
+        """Move "item_0", "furniture_2" and so on. The duck isn't told."""
+        body = self.model.body(thing).id
+        self.data.mocap_pos[self.model.body_mocapid[body]][:2] = (x, y)
 
     @property
     def time(self) -> float:

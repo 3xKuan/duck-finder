@@ -26,9 +26,35 @@ def find_items(sentence: str) -> list[str]:
     text = sentence.lower()
     for phrase in LOOKALIKES:
         text = re.sub(_pattern(phrase), " ", text)
+    return _in_order(text, ALIASES)
+
+
+def find_furniture(sentence: str) -> list[str]:
+    """Return the pieces of furniture a sentence mentions, in order."""
+    return _in_order(sentence.lower(), _vocabulary["furniture"])
+
+
+def wants_to_move(sentence: str) -> bool:
+    """Is this an order to move something, such as "move the table"?"""
+    return _starts_with(sentence, "move")
+
+
+def yes_or_no(sentence: str) -> bool | None:
+    """True for yes, False for no, None if it is neither."""
+    if _starts_with(sentence, "no"):
+        return False
+    return True if _starts_with(sentence, "yes") else None
+
+
+def _starts_with(sentence: str, meaning: str) -> bool:
+    text = sentence.strip().lower()
+    return any(re.match(_pattern(word), text) for word in _vocabulary[meaning])
+
+
+def _in_order(text: str, names: dict[str, list[str]]) -> list[str]:
     first_mention = {}
-    for item, aliases in ALIASES.items():
+    for name, aliases in names.items():
         positions = [m.start() for a in aliases if (m := re.search(_pattern(a), text))]
         if positions:
-            first_mention[item] = min(positions)
+            first_mention[name] = min(positions)
     return sorted(first_mention, key=first_mention.get)

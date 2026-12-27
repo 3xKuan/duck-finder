@@ -6,6 +6,15 @@
     "glasses": ["glasses", "eyeglasses", "spectacles", "眼鏡", "眼镜"],
     "wallet": ["wallet", "billfold", "錢包", "钱包", "皮夾", "皮夹"]
   },
+  "furniture": {
+    "bookshelf": ["bookshelf", "bookcase", "書櫃", "書架"],
+    "sofa": ["sofa", "couch", "沙發"],
+    "bed": ["bed", "床"],
+    "table": ["table", "desk", "桌子"]
+  },
+  "move": ["move", "hide", "移動", "搬", "藏"],
+  "yes": ["yes", "y", "yeah", "yep", "correct", "對", "是", "是的", "沒錯"],
+  "no": ["no", "n", "nope", "不是", "不對", "不"],
   "lookalikes": [
     "key ring", "key holder", "glasses case", "glasses cloth", "wine glasses",
     "remote control car", "remote work",

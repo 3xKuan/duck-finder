@@ -17,13 +17,16 @@ class Localizer:
 
     `position` comes from a map. It is always `error` meters off, in a direction that slowly
     wanders. `odometry` counts the duck's own steps. It is smooth, so it is good over short
-    distances, but it drifts further off the longer the duck walks.
+    distances, but it drifts further off the longer the duck walks. `pose` is the duck's best
+    guess from both: it moves with the odometry and is pulled slowly towards the map position.
     """
 
     HEADING_ERROR = math.radians(3)
     WANDER = 0.3  # how fast the direction of the error changes, in radians per square root of a second
     ODOMETRY_DRIFT = 0.024  # share of the distance walked, as measured on a real Microduck
     ODOMETRY_TURN = math.radians(2)
+
+    PULL_SECONDS = 10.0
 
     def __init__(self, true_pose: Pose, error: float = 0.0, seed: int = 0):
         self.error = error
@@ -34,6 +37,7 @@ class Localizer:
         self.odometry: Pose = true_pose
         self.position: Pose = true_pose
         self.update(true_pose, 0.0)
+        self.pose: Pose = self.position
 
     def update(self, true_pose: Pose, seconds: float) -> None:
         """Take in where the simulated duck really is, `seconds` after the last call."""
@@ -41,11 +45,8 @@ class Localizer:
         dx, dy = x - self._last[0], y - self._last[1]
         c, s = math.cos(self.ODOMETRY_TURN), math.sin(self.ODOMETRY_TURN)
         k = 1 + self.ODOMETRY_DRIFT
-        self.odometry = (
-            self.odometry[0] + k * (dx * c - dy * s),
-            self.odometry[1] + k * (dx * s + dy * c),
-            heading + self.ODOMETRY_TURN,
-        )
+        step_x, step_y = k * (dx * c - dy * s), k * (dx * s + dy * c)
+        self.odometry = (self.odometry[0] + step_x, self.odometry[1] + step_y, heading + self.ODOMETRY_TURN)
         self._last = true_pose
 
         self._direction += self.WANDER * math.sqrt(seconds) * self._rng.standard_normal()
@@ -54,3 +55,11 @@ class Localizer:
             y + self.error * math.sin(self._direction),
             heading + self._heading_error,
         )
+        if seconds:
+            pull = seconds / self.PULL_SECONDS
+            guess_x, guess_y = self.pose[0] + step_x, self.pose[1] + step_y
+            self.pose = (
+                guess_x + pull * (self.position[0] - guess_x),
+                guess_y + pull * (self.position[1] - guess_y),
+                self.position[2],
+            )

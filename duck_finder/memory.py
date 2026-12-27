@@ -1,6 +1,7 @@
 """Memory: where each item and each piece of furniture is. Just a list, so nothing needs training."""
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +36,18 @@ class Memory:
 
     def recall(self, item: str) -> Place | None:
         return self._places.get(item)
+
+    def update(self, item: str, x: float, y: float) -> Place:
+        """Remember a new place for an item."""
+        self._places[item] = Place(item, self._describe(x, y), x, y)
+        return self._places[item]
+
+    def _describe(self, x: float, y: float) -> str:
+        def gap(f: Furniture) -> float:
+            return math.hypot(max(abs(x - f.x) - f.width / 2, 0), max(abs(y - f.y) - f.depth / 2, 0))
+
+        nearest = min(self.furniture, key=gap, default=None)
+        return f"near the {nearest.name}" if nearest and gap(nearest) < 0.5 else "out on the floor"
 
     def all(self) -> list[Place]:
         return list(self._places.values())

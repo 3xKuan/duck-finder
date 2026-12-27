@@ -1,6 +1,8 @@
-"""Automatic test: ask every question, then walk 100 trips through random furnished rooms.
+"""Automatic test: ask every question, then walk through random furnished rooms.
 
-The same 100 trips are walked once for each size of position error.
+There are three tests of 100 trips. In the first, everything is where the duck remembers it. In
+the second, furniture stands in its way. In the third, the item has moved. The same 100 trips
+are walked once for each size of position error.
 
     python -m evaluation.run                                         # final test
     python -m evaluation.run --seed 7 --trips 20 --out output/dev    # while developing
@@ -14,6 +16,7 @@ import json
 import math
 import os
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +29,7 @@ from duck_finder.simulator import ROOM_SIZE, Simulator
 from duck_finder.understand import ALIASES, find_items
 
 HERE = Path(__file__).parent
-FINAL_SEED = 2026  # for the final test only; use another seed while tuning the code
+FINAL_SEED = 2027  # for the final test only; use another seed while tuning the code, and a new one for each version
 
 
 # name, width along the wall, depth, height, stands against a wall
@@ -78,31 +81,119 @@ def random_trip(seed: int, number: int) -> dict:
         obstacles = boxes + [Box(*p) for i, p in enumerate(spots) if i != target]
         if plan_path(start, spots[target], obstacles, ROOM_SIZE / 2 - 0.15, 0.2):  # it must be reachable
             break
+    memory = Memory([Place(n, "", x, y) for n, (x, y) in zip(names, spots)], furniture)
     return {
         "trip": number,
-        "memory": Memory([Place(n, "", x, y) for n, (x, y) in zip(names, spots)], furniture),
+        "memory": memory,
+        "room": memory,
         "target": names[target],
         "start": (*start, float(rng.uniform(-math.pi, math.pi))),
     }
 
 
-def run_trip(job: tuple[dict, float, bool]) -> dict:
-    trip, error, use_sensor = job
-    memory = trip["memory"]
+def put_furniture_in_the_way(trip: dict, seed: int) -> dict | None:
+    """Block the planned route with a new box, or with a piece of furniture from elsewhere in the room."""
+    rng = np.random.default_rng([seed, trip["trip"], 1])
+    memory, start = trip["memory"], trip["start"][:2]
     target = memory.recall(trip["target"])
+    goal = (target.x, target.y)
+    items = [Box(p.x, p.y) for p in memory.all() if p != target]
+    boxes = [Box(f.x, f.y, f.width / 2, f.depth / 2) for f in memory.furniture]
+    route = [start, *plan_path(start, goal, items + boxes, ROOM_SIZE / 2 - 0.15, 0.2)]
+    for _ in range(300):
+        i = int(rng.integers(len(route) - 1))
+        t = rng.random()
+        x, y = (float(a + t * (b - a)) for a, b in zip(route[i], route[i + 1]))
+        furniture = list(memory.furniture)
+        if rng.random() < 0.5:
+            piece = furniture.pop(int(rng.integers(len(furniture))))
+            piece = replace(piece, x=x, y=y)
+        else:
+            piece = Furniture("box", x, y, 0.3, 0.3, 0.3)
+        new = Box(x, y, piece.width / 2, piece.depth / 2)
+        others = [Box(f.x, f.y, f.width / 2, f.depth / 2) for f in furniture]
+        if new.distance_to_point(start) < 0.35 or new.distance_to_point(goal) < 0.25:
+            continue
+        if any(new.distance_to_point((p.x, p.y)) < 0.25 for p in items):
+            continue
+        if any(abs(x - o.x) < new.half_width + o.half_width and abs(y - o.y) < new.half_depth + o.half_depth
+               for o in others):
+            continue
+        if max(abs(x) + new.half_width, abs(y) + new.half_depth) > ROOM_SIZE / 2 - 0.02:
+            continue
+        if plan_path(start, goal, items + others + [new], ROOM_SIZE / 2 - 0.15, 0.2):  # there is a way around
+            return {**trip, "room": Memory(memory.all(), [*furniture, piece])}
+    return None
+
+
+def move_items(trip: dict, seed: int) -> dict | None:
+    """Move the target, and one other item, at least 0.5 m from where the duck remembers them."""
+    rng = np.random.default_rng([seed, trip["trip"], 2])
+    memory, start = trip["memory"], trip["start"][:2]
+    places = {p.item: p for p in memory.all()}
+    boxes = [Box(f.x, f.y, f.width / 2, f.depth / 2) for f in memory.furniture]
+    reach = ROOM_SIZE / 2 - 0.25
+    other = str(rng.choice([n for n in places if n != trip["target"]]))
+    for name in (trip["target"], other):
+        for _ in range(300):
+            spot = tuple(map(float, rng.uniform(-reach, reach, 2)))
+            old = memory.recall(name)
+            rest = [p for p in places.values() if p.item != name]
+            if math.dist(spot, (old.x, old.y)) < 0.5 or math.dist(spot, start) < 0.4:
+                continue
+            if min(math.dist(spot, (p.x, p.y)) for p in rest) < 0.4:
+                continue
+            if min(b.distance_to_point(spot) for b in boxes) < 0.25:
+                continue
+            obstacles = boxes + [Box(p.x, p.y) for p in rest]
+            if plan_path(start, spot, obstacles, ROOM_SIZE / 2 - 0.15, 0.2):
+                places[name] = Place(name, "", *spot)
+                break
+        else:
+            return None
+    return {**trip, "room": Memory(list(places.values()), memory.furniture)}
+
+
+def make_trips(test: str, seed: int, count: int, pool: ProcessPoolExecutor) -> list[dict]:
+    """The first `count` random rooms in which this test can be set up."""
+    change = {"furniture_in_the_way": put_furniture_in_the_way, "item_moved": move_items}.get(test)
+    if not change:
+        return list(pool.map(random_trip, [seed] * count, range(count)))
+    trips, number = [], 0
+    while len(trips) < count:
+        batch = list(pool.map(random_trip, [seed] * count, range(number, number + count)))
+        trips += [t for t in pool.map(change, batch, [seed] * count) if t]
+        number += count
+    return trips[:count]
+
+
+def run_trip(job: tuple[str, dict, float, float, Settings]) -> dict:
+    test, trip, error, time_limit, settings = job
+    memory, room = trip["memory"], trip["room"]
+    target, remembered = room.recall(trip["target"]), memory.recall(trip["target"])
     x, y, heading = trip["start"]
-    sim = Simulator(memory, x, y, heading)
-    result = go_to(sim, target, memory, Localizer(sim.pose, error, seed=trip["trip"]), Settings(use_sensor=use_sensor))
+    sim = Simulator(room, x, y, heading)
+
+    def is_it() -> bool:
+        """Answer as a person would who looks at what the duck is standing next to."""
+        nearest = min(room.all(), key=lambda p: math.dist((p.x, p.y), sim.pose[:2]))
+        return nearest == target and math.dist((nearest.x, nearest.y), sim.pose[:2]) < 0.5
+
+    localizer = Localizer(sim.pose, error, seed=trip["trip"])
+    result = go_to(sim, remembered, memory, localizer, settings, time_limit, is_it=is_it, object_on_arrival=test == "item_moved")
     return {
+        "test": test,
         "position_error_m": error,
         "trip": trip["trip"],
         "item": target.item,
         "start_x": round(x, 3), "start_y": round(y, 3), "start_heading_deg": round(math.degrees(heading), 1),
+        "remembered_x": round(remembered.x, 3), "remembered_y": round(remembered.y, 3),
         "target_x": round(target.x, 3), "target_y": round(target.y, 3),
-        "start_distance_m": round(math.dist((x, y), (target.x, target.y)), 3),
         "arrived": result.arrived, "fell": result.fell,
-        "final_distance_m": round(result.distance, 3), "seconds": round(result.seconds, 2),
-        "touched": "; ".join(_name(t, memory) for t in result.touched),
+        "searched": result.searched, "questions": result.questions, "corrections": result.corrections,
+        "final_distance_m": round(math.dist((target.x, target.y), sim.pose[:2]), 3),
+        "seconds": round(result.seconds, 2),
+        "touched": "; ".join(_name(t, room) for t in result.touched),
     }
 
 
@@ -117,10 +208,14 @@ def summarize(rows: list[dict], rules: dict) -> dict:
     success = [r for r in rows if r["arrived"] and r["final_distance_m"] <= rules["within_meters"]]
     seconds = sorted(r["seconds"] for r in success)
     touched = [set(r["touched"].split("; ")) - {""} for r in rows]
-    furniture = {f[0] for f in FURNITURE}
+    furniture = {f[0] for f in FURNITURE} | {"box"}
     return {
+        "test": rows[0]["test"],
         "position_error_m": rows[0]["position_error_m"],
         "trips": len(rows), "successful": len(success),
+        "searched": sum(r["searched"] for r in rows),
+        "questions_asked": sum(r["questions"] for r in rows),
+        "corrected": sum(r["corrections"] > 0 for r in rows),
         "falls": sum(r["fell"] for r in rows),
         "without_contact": sum(not t for t in touched),
         "touched_furniture": sum(bool(t & furniture) for t in touched),
@@ -136,8 +231,9 @@ def summarize(rows: list[dict], rules: dict) -> dict:
 def check(results: list[dict], rules: dict) -> dict:
     """Compare the results with the pass marks, as shares of the trips so that short runs work too."""
     share = lambda r, key: r[key] / r["trips"]
-    lost = max(share(results[0], "successful") - share(r, "successful") for r in results)
     n = rules["trips"]
+    exact = next((r for r in results if r["position_error_m"] == 0), None)
+    lost = max((share(exact, "successful") - share(r, "successful") for r in results), default=0) if exact else 0
     return {
         "successful": all(share(r, "successful") >= rules["trips_successful_at_least"] / n for r in results),
         "lost_to_error": lost <= rules["successful_trips_lost_to_error_at_most"] / n,
@@ -152,12 +248,14 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=FINAL_SEED)
     parser.add_argument("--trips", type=int)
+    parser.add_argument("--test", help="run only this one of the tests in criteria.json")
+    parser.add_argument("--without", choices=["use_sensor", "avoid_new_things", "search"], nargs="*", default=[],
+                        help="switch off part of what the duck can do, to compare")
     parser.add_argument("--out", type=Path, default=HERE / "results")
-    parser.add_argument("--no-sensor", action="store_true", help="walk without the distance sensor, to compare")
     args = parser.parse_args()
     rules = json.loads((HERE / "criteria.json").read_text())
-    trips = args.trips or rules["trips"]
-    errors = rules["position_errors_m"]
+    count = args.trips or rules["trips"]
+    settings = Settings(**{name: False for name in args.without})
 
     by_language = json.loads((HERE / "questions.json").read_text(encoding="utf-8"))
     questions = [pair for pairs in by_language.values() for pair in pairs]
@@ -165,19 +263,25 @@ def main() -> None:
         {"question": q, "expected": want, "got": find_items(q)} for q, want in questions if find_items(q) != want
     ]
 
+    results, rows = {}, []
     with ProcessPoolExecutor(os.cpu_count()) as pool:
-        rooms = list(pool.map(random_trip, [args.seed] * trips, range(trips)))
-        rows = list(pool.map(run_trip, [(room, error, not args.no_sensor) for error in errors for room in rooms]))
-    results = [summarize(rows[i * trips:(i + 1) * trips], rules) for i in range(len(errors))]
+        for test in rules["tests"]:
+            if args.test and test["name"] != args.test:
+                continue
+            trips = make_trips(test["name"], args.seed, count, pool)
+            for error in test["position_errors_m"]:
+                jobs = [(test["name"], trip, error, test["time_limit_seconds"], settings) for trip in trips]
+                rows += pool.map(run_trip, jobs)
+                results.setdefault(test["name"], []).append(summarize(rows[-count:], rules))
     summary = {
         "seed": args.seed,
-        "distance_sensor": not args.no_sensor,
+        "switched_off": args.without,
         "questions": len(questions), "questions_correct": len(questions) - len(wrong),
         "wrong_questions": wrong,
         "results": results,
         "passed": {
             "questions": 1 - len(wrong) / len(questions) >= rules["questions_correct_at_least"],
-            **check(results, rules),
+            **{name: check(r, rules) for name, r in results.items()},
         },
     }
     args.out.mkdir(parents=True, exist_ok=True)
