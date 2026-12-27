@@ -20,7 +20,7 @@ uv pip install -r requirements.txt
 uv run python download_assets.py     # gets the duck model and the official walking policy
 ```
 
-**On a Mac, run this once more.** `mjpython`, which opens the simulator window on macOS, [can't find uv's Python library](https://github.com/google-deepmind/mujoco/issues/1923) without it:
+**On a Mac, also run this once.** Without it, `mjpython`, which opens the simulator window on macOS, [can't find uv's Python library](https://github.com/google-deepmind/mujoco/issues/1923):
 
 ```bash
 ln -sf "$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')/lib/libpython3.12.dylib" .venv/
