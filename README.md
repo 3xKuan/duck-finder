@@ -10,22 +10,37 @@ This project runs the two-legged [Microduck](https://github.com/pollen-robotics/
 
 ## Install
 
-You need Git and Python 3.12. No graphics card is required.
+You need Git and [uv](https://docs.astral.sh/uv/), which also sets up Python 3.12 for you. No graphics card is required. On a Mac, you need Apple silicon and macOS 14 or later.
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python download_assets.py        # gets the duck model and the official walking policy
+git clone https://github.com/3xKuan/duck-finder.git
+cd duck-finder
+uv venv --python 3.12
+uv pip install -r requirements.txt
+uv run python download_assets.py     # gets the duck model and the official walking policy
+```
+
+**On a Mac, run this once more.** `mjpython`, which opens the simulator window on macOS, [can't find uv's Python library](https://github.com/google-deepmind/mujoco/issues/1923) without it:
+
+```bash
+ln -sf "$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')/lib/libpython3.12.dylib" .venv/
 ```
 
 ## Use
 
+On a Mac, replace `python` with `mjpython` in the two commands below.
+
+**Ask the duck.** Type "Where are the scissors?" or "I can't find my keys" in the terminal, and the duck walks there in the window. It also understands questions in Chinese.
+
 ```bash
-python ask.py                    # on macOS: mjpython ask.py
+uv run python ask.py
 ```
 
-Type "Where are the scissors?" or "I can't find my keys", and the duck walks there in the window. It also understands questions in Chinese.
+**Drive it yourself.** Click the window, then press an arrow key once: Up to walk, Left or Right to turn, Down to stop. The duck keeps going until you press another key.
+
+```bash
+uv run python drive.py
+```
 
 - To change the items or where they are, edit `data/room.json`.
 - To teach it new words, edit `data/vocabulary.json`.
@@ -43,8 +58,8 @@ The pass marks were written in [`evaluation/criteria.json`](evaluation/criteria.
 The median trip took 16 seconds and the longest 42 seconds. Every trip is listed in [`evaluation/results/trips.csv`](evaluation/results/trips.csv).
 
 ```bash
-python -m evaluation.run         # repeat the final test, about 20 seconds on 4 cores
-python -m pytest                 # check the logic, no downloads needed
+uv run python -m evaluation.run      # repeat the final test, about 20 seconds on 4 cores
+uv run python -m pytest              # check the logic, no downloads needed
 ```
 
 ### What these results do not show

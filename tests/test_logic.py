@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from drive import DOWN, LEFT, RIGHT, UP, Driver
 from duck_finder.memory import Memory
 from duck_finder.navigate import Navigator, angle_difference, distance_to_segment, plan_path
 from duck_finder.understand import find_item
@@ -60,3 +61,16 @@ def test_path_avoids_item_in_the_way():
     path = [start, *plan_path(start, target, [item], 1.35, 0.2)]
     assert path[-1] == target and len(path) > 2
     assert all(distance_to_segment(item, a, b) >= 0.2 for a, b in zip(path, path[1:]))
+
+
+def test_driving_keys():
+    driver = Driver()
+    assert driver.command() == (0, 0)
+    driver.press(LEFT)
+    assert driver.command() == (0, 1.0)  # turns on the spot
+    driver.press(UP)
+    assert driver.command() == (0.3, 0)
+    driver.press(RIGHT)
+    assert driver.command() == (0.3, -0.5)  # curves while walking
+    driver.press(DOWN)
+    assert driver.command() == (0, 0)

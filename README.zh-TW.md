@@ -10,22 +10,37 @@
 
 ## 安裝
 
-需要 Git 和 Python 3.12，不需要顯卡。
+需要 Git 和 [uv](https://docs.astral.sh/uv/)，uv 會一併準備好 Python 3.12。不需要顯卡。Mac 需要 M 系列晶片和 macOS 14 以上。
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate        # Windows：.venv\Scripts\activate
-pip install -r requirements.txt
-python download_assets.py        # 下載鴨子模型和官方走路模型
+git clone https://github.com/3xKuan/duck-finder.git
+cd duck-finder
+uv venv --python 3.12
+uv pip install -r requirements.txt
+uv run python download_assets.py     # 下載鴨子模型和官方走路模型
+```
+
+**Mac 還要多執行一次這行。** 在 macOS 上負責開啟模擬視窗的 `mjpython`，少了它會[找不到 uv 的 Python 函式庫](https://github.com/google-deepmind/mujoco/issues/1923)：
+
+```bash
+ln -sf "$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')/lib/libpython3.12.dylib" .venv/
 ```
 
 ## 使用
 
+Mac 請把下面兩個指令的 `python` 換成 `mjpython`。
+
+**問鴨子。** 在終端機輸入「剪刀在哪？」或「我的皮夾咧」，鴨子就會在視窗裡走過去。中文和英文都聽得懂，但回答是英文。
+
 ```bash
-python ask.py                    # macOS 請用 mjpython ask.py
+uv run python ask.py
 ```
 
-輸入「剪刀在哪？」或「我的皮夾咧」，鴨子就會在視窗裡走過去。中文和英文都聽得懂，但畫面上的回答是英文。
+**自己操控。** 先點一下視窗，再按一下方向鍵：上是前進，左右是轉彎，下是停止。鴨子會持續動作，直到你按下別的鍵。
+
+```bash
+uv run python drive.py
+```
 
 - 想改物品或位置，編輯 `data/room.json`。
 - 想教牠新的說法，編輯 `data/vocabulary.json`。
@@ -43,8 +58,8 @@ python ask.py                    # macOS 請用 mjpython ask.py
 每趟時間的中位數是 16 秒，最久 42 秒。逐趟紀錄在 [`evaluation/results/trips.csv`](evaluation/results/trips.csv)。
 
 ```bash
-python -m evaluation.run         # 重跑正式測試，4 核心電腦約 20 秒
-python -m pytest                 # 檢查程式邏輯，不需要下載模型
+uv run python -m evaluation.run      # 重跑正式測試，4 核心電腦約 20 秒
+uv run python -m pytest              # 檢查程式邏輯，不需要下載模型
 ```
 
 ### 這個成績不代表什麼
