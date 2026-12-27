@@ -1,4 +1,7 @@
-"""The duck's quack. The sound is computed here, so there is no audio file to download."""
+"""The duck's call: "gua gua", the way ducks sound in Chinese.
+
+The sound is computed here, so there is no audio file to download.
+"""
 
 import shutil
 import subprocess
@@ -11,31 +14,42 @@ from pathlib import Path
 import numpy as np
 
 SAMPLE_RATE = 44100
-# Rough shape of a duck's voice: (center in Hz, width in Hz, strength)
-RESONANCES = [(1100, 250, 1.0), (2100, 350, 0.8), (3200, 500, 0.35)]
+# Resonances of the mouth: (Hz at "oo", Hz at "ah", width in Hz, strength).
+# Sliding from "oo" to "ah" after a short "g" is what makes it sound like "gua".
+RESONANCES = [(400, 950, 170, 1.0), (800, 1500, 220, 0.8), (2600, 2900, 400, 0.3)]
+GLIDE_SECONDS = 0.09
 
 
-def _one_quack(seconds: float, pitch: float) -> np.ndarray:
+def _one_call(seconds: float, pitch: float) -> np.ndarray:
     t = np.arange(int(seconds * SAMPLE_RATE)) / SAMPLE_RATE
     progress = t / seconds
-    # The pitch jumps up, then falls. A fast wobble makes it raspy.
-    frequency = pitch * (1 + 0.25 * np.exp(-((progress - 0.15) / 0.12) ** 2) - 0.25 * progress)
-    frequency *= 1 + 0.03 * np.sin(2 * np.pi * 70 * t)
+    # The pitch rises a little, then falls. A fast wobble makes it raspy.
+    frequency = pitch * (1 + 0.18 * np.sin(np.pi * np.minimum(1, progress * 1.6)) - 0.22 * progress)
+    frequency *= 1 + 0.025 * np.sin(2 * np.pi * 65 * t)
     phase = 2 * np.pi * np.cumsum(frequency) / SAMPLE_RATE
 
-    sound = np.zeros_like(t)
-    for n in range(1, 25):
-        strength = 0.05 + sum(s * np.exp(-(((n * pitch) - c) / w) ** 2) for c, w, s in RESONANCES)
-        sound += strength * np.sin(n * phase)
-    fade_in = np.minimum(1, t / 0.012)
-    fade_out = np.minimum(1, (seconds - t) / 0.07)
-    return sound * fade_in * fade_out
+    x = np.clip((t - 0.02) / GLIDE_SECONDS, 0, 1)
+    openness = x * x * (3 - 2 * x)  # 0 is "oo", 1 is "ah"
+    voice = np.zeros_like(t)
+    for n in range(1, 22):
+        strength = 0.03 + sum(
+            s * np.exp(-((n * frequency - (closed + (opened - closed) * openness)) / width) ** 2)
+            for closed, opened, width, s in RESONANCES
+        )
+        voice += strength * np.sin(n * phase)
+    voice *= (0.45 + 0.55 * openness) * (1 - 0.25 * (1 + np.sin(2 * np.pi * 65 * t)) / 2)
+    voice *= np.minimum(1, t / 0.01) * np.minimum(1, (seconds - t) / 0.1)
+
+    # The "g": a very short burst of noise before the voice opens up
+    noise = np.random.default_rng(0).standard_normal(len(t))
+    burst = np.convolve(noise, np.ones(12) / 12, mode="same") * np.exp(-t / 0.006)
+    return voice / np.abs(voice).max() + 0.8 * burst
 
 
 def quack() -> np.ndarray:
-    """Two quacks, as samples from -1 to 1."""
-    gap = np.zeros(int(0.07 * SAMPLE_RATE))
-    sound = np.concatenate([_one_quack(0.20, 240), gap, _one_quack(0.26, 225)])
+    """Two calls, "gua gua", as samples from -1 to 1."""
+    gap = np.zeros(int(0.09 * SAMPLE_RATE))
+    sound = np.concatenate([_one_call(0.27, 270), gap, _one_call(0.36, 255)])
     return 0.6 * sound / np.abs(sound).max()
 
 
@@ -55,7 +69,7 @@ def _file() -> Path:
 
 
 def play() -> None:
-    """Quack without waiting for the sound to finish. Stays silent if there is no audio player."""
+    """Call out without waiting for the sound to finish. Stays silent if there is no audio player."""
     if sys.platform == "win32":
         import winsound
 
