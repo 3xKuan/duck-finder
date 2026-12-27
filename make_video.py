@@ -1,4 +1,4 @@
-"""Record two questions as a video: python make_video.py output/demo.mp4"""
+"""Record the duck finding something that has moved, as a video: python make_video.py output/demo.mp4"""
 
 import argparse
 import math
@@ -11,53 +11,74 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from duck_finder.finder import go_to
+from duck_finder.finder import Walk
 from duck_finder.localize import Localizer
-from duck_finder.memory import Memory
-from duck_finder.simulator import DECISION_SECONDS, Simulator
+from duck_finder.memory import Furniture, Memory
+from duck_finder.sensor import Surroundings
+from duck_finder.simulator import DECISION_SECONDS, ROOM_SIZE, Simulator
 from duck_finder.understand import find_items
 
 WIDTH, HEIGHT, PANEL = 1280, 720, 380
 VIEW = WIDTH - PANEL
 CLOSEUP = (316, 220)  # close-up view at the bottom left
 FPS = 25
-SPEED = 2  # playback speed
-QUESTIONS = ["Where are the scissors?", "Where are my keys?"]
+SPEED = 3  # playback speed
+QUESTIONS = ["Where are the scissors?"]
+SCISSORS = (-0.45, 0.75)  # where they really are; the duck thinks they are by the bookshelf
+CHAIR = Furniture("chair", 0.80, 0.0, 0.25, 0.25, 0.3)  # the duck doesn't know about this
 START = (0.0, -0.7, 1.57)
 POSITION_ERROR = 0.05  # meters
-memory = Memory.load(Path(__file__).parent / "data/room.json")
+ROOM = Path(__file__).parent / "data/room.json"
+
+
+def real_room() -> Memory:
+    room = Memory.load(ROOM)
+    room.update("scissors", *SCISSORS)
+    room.furniture.append(CHAIR)
+    return room
 
 
 def record() -> list[dict]:
     """Run the simulation first, saving what each video frame needs."""
-    sim = Simulator(memory, *START)
-    localizer = Localizer(sim.pose, POSITION_ERROR)
+    room, memory = real_room(), Memory.load(ROOM)
+    sim = Simulator(room, *START)
+    localizer, surroundings = Localizer(sim.pose, POSITION_ERROR), Surroundings(memory, ROOM_SIZE)
     frames = []
     every = round(SPEED / FPS / DECISION_SECONDS)
     for question in QUESTIONS:
-        place = memory.recall(find_items(question)[0])
-        base = {"question": question, "item": place.item, "where": place.where}
-        distance = lambda: math.dist(sim.pose[:2], (place.x, place.y))
-        still = {"qpos": sim.data.qpos.copy(), "distance": distance(), "seconds": 0.0}
-        frames += [{**base, **still, "state": "heard the question"}] * int(FPS * 1.6)
-        start, count = sim.time, 0
+        item = find_items(question)[0]
+        place, really = memory.recall(item), room.recall(item)
+        start = sim.time
 
-        def save(s):
-            nonlocal count
-            if count % every == 0:
-                frames.append({**base, "qpos": s.data.qpos.copy(), "distance": distance(),
-                               "seconds": s.time - start, "state": "walking"})
-            count += 1
+        def show(state: str, seconds: float = 0.0) -> None:
+            place = memory.recall(item)
+            frames.extend([{
+                "question": question, "item": item, "where": place.where, "remembered": (place.x, place.y),
+                "qpos": sim.data.qpos.copy(), "distance": math.dist(sim.pose[:2], (really.x, really.y)),
+                "seconds": sim.time - start, "state": state,
+            }] * max(1, int(FPS * seconds)))
 
-        trip = go_to(sim, place, memory, localizer, on_step=save)
-        end = {"qpos": sim.data.qpos.copy(), "distance": trip.distance, "seconds": trip.seconds}
-        frames += [{**base, **end, "state": "arrived" if trip.arrived else "could not get there"}] * int(FPS * 1.6)
-        print(question, trip)
+        show("heard the question", 1.6)
+        walk = Walk(sim, localizer, place, memory, surroundings=surroundings)
+        steps = 0
+        while not walk.arrived and not walk.gave_up:
+            walk.step()
+            steps += 1
+            if walk.asking:
+                right = math.dist(sim.pose[:2], (really.x, really.y)) < 0.4
+                show('asks: "Is this it?"', 1.6)
+                walk.answer(right)
+                show("you say yes" if right else "you say no", 1.2)
+            elif steps % every == 0:
+                show("not there, searching" if walk.searching else "walking")
+        show("arrived" if walk.arrived else "could not find it", 1.6)
+        print(question, f"{sim.time - start:.0f} s", "touched:", sim.touched)
     return frames
 
 
 def render(frames: list[dict]) -> list[np.ndarray]:
-    sim = Simulator(memory)
+    room = real_room()
+    sim = Simulator(room)
     renderer = mujoco.Renderer(sim.model, HEIGHT, VIEW)
     renderer.scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = 0
     camera = mujoco.MjvCamera()
@@ -85,11 +106,15 @@ def render(frames: list[dict]) -> list[np.ndarray]:
         image.paste(closeup, (32, 438))
         draw = ImageDraw.Draw(image)
         gl = renderer.scene.camera[0]
-        for piece in memory.furniture:
+        for piece in room.furniture:
             u, v = _project(gl, (piece.x, piece.y, piece.height))
             draw.text((PANEL + u, v), piece.name, font=small, anchor="mm", fill=(255, 255, 255),
                       stroke_width=2, stroke_fill=(60, 50, 40))
-        for p in memory.all():
+        if math.dist(f["remembered"], SCISSORS) > 0.2:
+            u, v = _project(gl, (*f["remembered"], 0))
+            draw.text((PANEL + u, v), "remembered here", font=small, anchor="mm", fill=(190, 40, 30),
+                      stroke_width=3, stroke_fill=(255, 255, 255))
+        for p in room.all():
             u, v = _project(gl, (p.x, p.y, 0.1))
             chosen = p.item == f["item"]
             draw.text((PANEL + u, v), p.item, font=mid if chosen else small, anchor="mb",
